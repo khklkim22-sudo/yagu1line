@@ -28,7 +28,9 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
 - DB: PostgreSQL (Supabase 무료), 확장 pg_trgm. 접속은 Session pooler(IPv4) URL → `DATABASE_URL`.
 - 배치: Python 3.12, GitHub Actions (공개 저장소, 15분 주기 + 수동 실행).
 - 패키지: feedparser, requests, psycopg 3, python-dotenv, PyYAML, pytest.
-- 마이그레이션 적용: Supabase SQL Editor에서 `migrations/` 번호 순서대로 수동 실행.
+- 마이그레이션 적용: Supabase SQL Editor에서 `migrations/` 번호 순서대로 수동 실행. 현재 001~004 적용됨.
+  - 새 CHECK 값·컬럼 값을 정할 때는 **컬럼 길이**도 확인한다 (003의 'not_modified'가 varchar(10)을 넘어 004로 고침).
+  - 확인용 INSERT·UPDATE를 안내할 때는 `begin; … rollback;`으로 감싼다.
 
 ## 수집기 규칙
 - 대상 피드: `feed.is_active = true`이고 `fetch_interval`이 지난 것.
@@ -41,6 +43,10 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
 - 실행 기록: 피드당 `batch_run` 한 행(job_name='collect', feed_id 포함).
 - `--dry-run`: DB는 SELECT만 한다.
 - 필터·URL 규칙처럼 자주 바뀌는 값은 코드가 아니라 `config/` 파일에 둔다.
+
+## 피드별 메모 (점검 결과)
+- 마이데일리 `https://www.mydaily.co.kr/kbo_rss.xml` (feed_id 2): 100건 ≈ 67시간치, pubDate `+0900`,
+  description 평균 1,200자(사실상 본문), 약 30분마다 재생성. 서버 2대가 서로 다른 ETag를 줘서 304는 약 60%만 온다 (정상).
 
 ## 폴더
 - `migrations/` 번호 붙인 SQL · `config/` 규칙 YAML · `collector/` 수집기 · `tests/` pytest · `.github/workflows/`

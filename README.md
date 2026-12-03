@@ -39,6 +39,15 @@ python -m collector run --dry-run                 # DB에 쓰지 않고 수집 �
 python -m collector run                           # 실제 수집
 ```
 
+## 자동 수집 (GitHub Actions)
+
+`.github/workflows/collect.yml`이 15분마다 `python -m collector run`을 실행한다.
+
+- 저장소 Settings > Secrets and variables > Actions에 `DATABASE_URL`을 등록해야 한다 (Session pooler 주소, 비밀번호 특수문자는 URL 인코딩).
+- Actions 탭 > collect > Run workflow로 수동 실행할 수 있다 (dry_run, feed_id 선택 가능).
+- 연속 3회 실패한 피드가 있으면 실행이 실패로 표시되고 GitHub가 메일로 알려 준다.
+- 60일 동안 커밋이 없으면 스케줄이 자동으로 꺼지므로 Actions 탭에서 다시 켠다.
+
 ## 원칙
 
 - 기사 본문은 수집·저장하지 않는다 (제목, 링크, 발행 시각, RSS description만 처리용으로 저장).
