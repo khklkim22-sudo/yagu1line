@@ -1,5 +1,6 @@
 """명령줄 진입점: python -m collector <명령>
 
+  python -m collector run [--dry-run] [--feed-id N]
   python -m collector inspect <피드URL> [--filter] [--limit N]
 """
 
@@ -22,8 +23,15 @@ def main(argv: list[str] | None = None) -> int:
     p_inspect.add_argument("--filter", action="store_true", help="야구 필터 결과도 표시")
     p_inspect.add_argument("--limit", type=int, default=15, help="목록에 보일 항목 수 (기본 15)")
 
+    p_run = sub.add_parser("run", help="활성 피드를 수집해 DB에 저장")
+    p_run.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 결과만 출력")
+    p_run.add_argument("--feed-id", type=int, help="이 피드만 수집 (수집 간격 무시)")
+
     args = parser.parse_args(argv)
 
+    if args.command == "run":
+        from collector.run import run_collect
+        return run_collect(dry_run=args.dry_run, feed_id=args.feed_id)
     if args.command == "inspect":
         from collector.inspect_feed import run_inspect
         return run_inspect(args.url, use_filter=args.filter, limit=args.limit)
