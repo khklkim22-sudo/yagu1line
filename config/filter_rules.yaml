@@ -1,0 +1,66 @@
+# 야구 기사 필터 규칙 (needs_filter = true 피드에만 적용)
+#
+# 판정 순서
+#   1) 기사 링크의 도메인 규칙을 찾는다. 'sportsseoul.com'은 'www.sportsseoul.com'에도 적용된다.
+#   2) exclude_paths(정규식)가 URL 경로와 맞으면 제외
+#   3) include_paths(정규식)가 URL 경로와 맞으면 통과
+#   4) 둘 다 아니면 fallback을 따른다
+#        keyword : 제목·RSS 카테고리에 keywords가 있으면 통과 (기본값)
+#        drop    : 제외 (URL 섹션만으로 확실히 판정되는 매체용)
+#   도메인 규칙이 없으면 바로 keyword 판정을 한다.
+#
+# 각 매체의 실제 URL 구조는 아직 확인 전이다.
+# `python -m collector inspect <피드URL>`의 '섹션 경로 분포'를 보고 include_paths를 채운다.
+
+domains:
+  sports.donga.com:
+    include_paths: []        # 예: '^/baseball/'
+    exclude_paths: []
+    fallback: keyword
+  sportsseoul.com:
+    include_paths: []
+    exclude_paths: []
+    fallback: keyword
+  isplus.com:
+    include_paths: []
+    exclude_paths: []
+    fallback: keyword
+
+# keyword 판정에 쓰는 단어 (대소문자 무시, 부분 일치)
+# 다른 종목과 겹치는 짧은 이름('LG', '삼성', 'KT' 등)은 넣지 않는다. 농구·배구단과 이름이 겹친다.
+keywords:
+  # 리그·종목
+  - KBO
+  - 야구
+  - MLB
+  - 메이저리그
+  - NPB
+  # 구단 (정식 이름 + 다른 종목과 겹치지 않는 애칭)
+  - LG 트윈스
+  - 트윈스
+  - 두산 베어스
+  - 베어스
+  - 키움 히어로즈
+  - 히어로즈
+  - 한화 이글스
+  - 이글스
+  - 롯데 자이언츠
+  - 자이언츠
+  - 삼성 라이온즈
+  - 라이온즈
+  - KIA 타이거즈
+  - 타이거즈
+  - KT 위즈
+  - NC 다이노스
+  - 다이노스
+  - SSG 랜더스
+  - 랜더스
+  # 야구 용어
+  # '이닝'은 '트레이닝', '포스팅'은 'SNS 포스팅'과 겹쳐서 넣지 않는다.
+  - 투수
+  - 타자
+  - 홈런
+  - 타율
+  - 불펜
+  - 마운드
+  - 스프링캠프

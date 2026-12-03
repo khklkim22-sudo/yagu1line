@@ -1,0 +1,36 @@
+# URL 정규화 규칙
+# 같은 기사인데 주소가 조금씩 다른 경우(추적 파라미터, 모바일 주소 등)를
+# 하나로 모아 url_hash가 같아지도록 한다.
+
+# 제거할 추적 파라미터 (대소문자 무시)
+tracking_params:
+  # 이 이름으로 시작하면 제거
+  prefixes:
+    - utm_
+  # 이 이름과 정확히 같으면 제거
+  exact:
+    - fbclid
+    - gclid
+    - dclid
+    - msclkid
+    - igshid
+    - yclid
+    - ref
+    - ref_src
+    - from
+    - spm
+    - _ga
+
+# 같은 기사를 가리키는 다른 호스트 → 기준 호스트 (해시 계산에만 사용)
+# 저장하는 링크(article.url)는 바꾸지 않으므로 잘못 적어도 링크가 깨지지는 않는다.
+# 실제 피드에서 모바일 주소가 섞여 나오는지는 inspect 명령으로 확인 후 추가한다.
+host_aliases:
+  m.sports.chosun.com: sports.chosun.com
+  m.sportsseoul.com: www.sportsseoul.com
+  sportsseoul.com: www.sportsseoul.com
+  m.isplus.com: isplus.com
+  www.isplus.com: isplus.com
+  m.sports.donga.com: sports.donga.com
+  m.sports.khan.co.kr: sports.khan.co.kr
+  m.mydaily.co.kr: www.mydaily.co.kr
+  mydaily.co.kr: www.mydaily.co.kr
