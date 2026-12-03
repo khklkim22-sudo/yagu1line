@@ -60,6 +60,40 @@ def test_카테고리도_키워드_판정에_쓴다():
     assert check("https://other.com/a/3", "역전승", categories=["야구"]).keep
 
 
+CAT_RULES = compile_filter_rules({
+    "domains": {"cat.example.com": {"include_categories": ["프로야구"], "fallback": "drop"}},
+    "keywords": ["야구"],
+})
+
+
+def test_카테고리가_맞으면_통과():
+    r = is_baseball_article("https://cat.example.com/article/view/1", "제목", [" 프로야구 "], rules=CAT_RULES)
+    assert r.keep
+    assert "카테고리" in r.reason
+
+
+def test_카테고리가_다르면_제목에_키워드가_있어도_제외():
+    r = is_baseball_article("https://cat.example.com/article/view/2", "야구장 데이트한 배우", ["연예일반"],
+                            rules=CAT_RULES)
+    assert not r.keep
+    assert "연예일반" in r.reason
+
+
+def test_카테고리가_없어도_제외():
+    assert not is_baseball_article("https://cat.example.com/a/3", "야구", [], rules=CAT_RULES).keep
+
+
+def test_카테고리는_부분_일치가_아니다():
+    # '프로야구'만 허용했을 때 '프로야구 화보' 같은 다른 카테고리는 통과시키지 않는다
+    assert not is_baseball_article("https://cat.example.com/a/4", "t", ["프로야구 화보"], rules=CAT_RULES).keep
+
+
+def test_실제_설정_일간스포츠_카테고리():
+    rules = load_filter_rules()
+    assert is_baseball_article("https://isplus.com/article/view/1", "원태인 잔류", ["프로야구"], rules=rules).keep
+    assert not is_baseball_article("https://isplus.com/article/view/2", "배우 결혼", ["스타"], rules=rules).keep
+
+
 def test_잘못된_fallback은_오류():
     with pytest.raises(ValueError):
         compile_filter_rules({"domains": {"a.com": {"fallback": "maybe"}}})

@@ -25,7 +25,11 @@ tracking_params:
 # 저장하는 링크(article.url)는 바꾸지 않으므로 잘못 적어도 링크가 깨지지는 않는다.
 # 실제 피드에서 모바일 주소가 섞여 나오는지는 inspect 명령으로 확인 후 추가한다.
 host_aliases:
-  m.sports.chosun.com: sports.chosun.com
+  # 스포츠조선은 sports.chosun.com → www.sportschosun.com으로 도메인이 바뀌었다 (2026-12-03 확인)
+  sports.chosun.com: www.sportschosun.com
+  m.sports.chosun.com: www.sportschosun.com
+  sportschosun.com: www.sportschosun.com
+  m.sportschosun.com: www.sportschosun.com
   m.sportsseoul.com: www.sportsseoul.com
   sportsseoul.com: www.sportsseoul.com
   m.isplus.com: isplus.com

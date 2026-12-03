@@ -1,30 +1,31 @@
 # 야구 기사 필터 규칙 (needs_filter = true 피드에만 적용)
 #
 # 판정 순서
-#   1) 기사 링크의 도메인 규칙을 찾는다. 'sportsseoul.com'은 'www.sportsseoul.com'에도 적용된다.
+#   1) 기사 링크의 도메인 규칙을 찾는다. 'isplus.com'은 'www.isplus.com'에도 적용된다.
 #   2) exclude_paths(정규식)가 URL 경로와 맞으면 제외
 #   3) include_paths(정규식)가 URL 경로와 맞으면 통과
-#   4) 둘 다 아니면 fallback을 따른다
+#   4) include_categories에 RSS <category> 값이 정확히 일치하면 통과
+#   5) 둘 다 아니면 fallback을 따른다
 #        keyword : 제목·RSS 카테고리에 keywords가 있으면 통과 (기본값)
-#        drop    : 제외 (URL 섹션만으로 확실히 판정되는 매체용)
+#        drop    : 제외 (경로·카테고리만으로 확실히 판정되는 매체용)
 #   도메인 규칙이 없으면 바로 keyword 판정을 한다.
 #
-# 각 매체의 실제 URL 구조는 아직 확인 전이다.
-# `python -m collector inspect <피드URL>`의 '섹션 경로 분포'를 보고 include_paths를 채운다.
+# 주의: 키워드 판정은 놓치는 기사가 많다. 스포츠동아 야구 전용 피드에 적용해 보니
+#       29%만 통과했다(2026-12-03). 가능하면 경로·카테고리 규칙을 쓴다.
+# 새 매체를 추가할 때는 `python -m collector inspect <피드URL> --filter`로 확인한다.
 
 domains:
-  sports.donga.com:
-    include_paths: []        # 예: '^/baseball/'
-    exclude_paths: []
-    fallback: keyword
-  sportsseoul.com:
-    include_paths: []
-    exclude_paths: []
-    fallback: keyword
+  # 일간스포츠 https://isplus.com/rss (전체 기사 피드)
+  # URL이 모두 /article/view/<번호>라 경로로는 판정할 수 없어 <category>로 판정한다.
+  # 확인된 값: 프로야구 (2026-12-03). 해외야구·야구는 아직 실제로 보지 못한 추정값이다.
   isplus.com:
     include_paths: []
     exclude_paths: []
-    fallback: keyword
+    include_categories:
+      - 프로야구
+      - 해외야구
+      - 야구
+    fallback: drop
 
 # keyword 판정에 쓰는 단어 (대소문자 무시, 부분 일치)
 # 다른 종목과 겹치는 짧은 이름('LG', '삼성', 'KT' 등)은 넣지 않는다. 농구·배구단과 이름이 겹친다.

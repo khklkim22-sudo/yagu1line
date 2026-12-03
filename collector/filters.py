@@ -39,6 +39,7 @@ def compile_filter_rules(raw: dict | None) -> dict:
         domains[domain.lower()] = {
             "include": [re.compile(p) for p in rule.get("include_paths") or []],
             "exclude": [re.compile(p) for p in rule.get("exclude_paths") or []],
+            "categories": frozenset(c.strip() for c in rule.get("include_categories") or []),
             "fallback": fallback,
         }
     keywords = [(k, k.casefold()) for k in raw.get("keywords") or []]
@@ -81,6 +82,7 @@ def is_baseball_article(
     categories : RSS <category> 값들 (없으면 빈 목록)
     """
     rules = rules if rules is not None else load_filter_rules()
+    categories = list(categories)  # 두 번 읽으므로 목록으로 고정
     parts = urlsplit(url)
     host = (parts.hostname or "").lower()
     path = parts.path or "/"
@@ -93,7 +95,14 @@ def is_baseball_article(
         for pattern in rule["include"]:
             if pattern.search(path):
                 return FilterResult(True, f"야구 경로 일치({domain}): {pattern.pattern}")
+        categories = [c.strip() for c in categories]
+        for category in categories:
+            if category in rule["categories"]:
+                return FilterResult(True, f"야구 카테고리 일치({domain}): {category}")
         if rule["fallback"] == "drop":
+            if rule["categories"]:
+                shown = ", ".join(categories) or "없음"
+                return FilterResult(False, f"야구 카테고리 아님({domain}): {shown}")
             return FilterResult(False, f"야구 경로 아님({domain})")
 
     text = " ".join([title or "", *categories])
