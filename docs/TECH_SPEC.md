@@ -1,6 +1,6 @@
 # 야구한줄 기술 설계서 (TECH_SPEC)
 
-- 기준일: 2026-12-03
+- 기준일: 2026-12-03 (3장 수집 소스는 1단계 피드 점검 결과로 갱신)
 - 범위: 어떻게 만드는가. 제품 요구사항은 `docs/PRD.md` 참고.
 - 관련 파일: DB 스키마 `docs/schema.sql`, 초기 데이터 `docs/seed.sql`
 
@@ -49,32 +49,49 @@ batch_run: 배치 실행 기록 (수집·묶기·요약, API 토큰 사용량)
 ## 3. 수집 소스
 
 주력은 스포츠신문 5종, 보조로 KBO 전용 피드를 공개한 마이데일리.
+피드 주소는 1단계에서 점검 명령(`python -m collector inspect`)으로 확인한 뒤 `migrations/005_add_feeds.sql`로 등록했다.
 
-| 매체 | 도메인 | 확인 상태 (2026-12-03) | needs_filter |
+| 매체 | 피드 주소 (2026-12-03 점검) | needs_filter | 비고 |
 | --- | --- | --- | --- |
-| 스포츠조선 | sports.chosun.com | 야구 섹션 RSS 있음 | false |
-| 스포츠동아 | sports.donga.com | 전체·스포츠 피드만 | true |
-| 스포츠서울 | sportsseoul.com | 전체·스포츠 피드만 | true |
-| 일간스포츠 | isplus.com | 전체·스포츠 피드만 | true |
-| 스포츠경향 | sports.khan.co.kr | 야구 섹션 RSS 있음 | false |
-| 마이데일리 (보조) | mydaily.co.kr | 야구 섹션 RSS 있음 (https://mydaily.co.kr/kbo_rss.xml) | false |
+| 스포츠조선 | https://www.sportschosun.com/rss/index_bs.htm | false | 도메인이 sports.chosun.com → www.sportschosun.com으로 바뀜. `index_bb`는 농구 |
+| 스포츠동아 | https://rss.donga.com/sportsdonga/baseball.xml | false | 야구 전용 피드가 있음 (rss.donga.com 안내 페이지) |
+| 스포츠서울 | (찾지 못함) | - | 공개 RSS 없음. 보류 (아래 대체 수단 참고) |
+| 일간스포츠 | https://isplus.com/rss | true | 전체 기사 피드. `<category>프로야구</category>`로 판정 |
+| 스포츠경향 | https://sports.khan.co.kr/rss/baseball | false | 국내+해외야구. 국내 전용은 `/rss/baseball_korea-baseball` |
+| 마이데일리 (보조) | https://www.mydaily.co.kr/kbo_rss.xml | false | mydaily.co.kr → www로 리다이렉트되어 주소 교체 |
 
 **RSS가 없는 매체의 대체 수단**: Google 뉴스 검색 RSS (feed_type = 'google_news').
+항목 링크가 news.google.com 경유 주소라서, 쓰려면 원문 URL로 바꾸는 기능을 먼저 만들어야 한다 (스포츠서울에 적용 검토).
 
 ```text
 https://news.google.com/rss/search?q=when:1d+site:sports.chosun.com+야구&hl=ko&gl=KR&ceid=KR:ko
 ```
 
-**개발 중 추가 확인 항목 (1단계 기간)**
+**개발 중 추가 확인 항목 (1단계 기간)** — 2026-12-03 점검 결과
 
-- [ ] 야구 피드 3곳: 실제 주소를 feed 테이블에 등록하고 1주일간 하루 수집량과 피드당 항목 수 측정
-- [ ] 스포츠 전체 피드 3곳: 야구 기사 비율과 필터 기준 확정 (기사 URL의 섹션 경로 우선, 안 되면 구단명·선수 사전·'KBO' 키워드)
-- [ ] 해외야구(MLB·NPB) 기사가 야구 피드에 섞이는지 확인하고, MVP에서 제외할지 태그로 보관할지 결정
-- [ ] pubDate 형식과 시간대(KST/GMT) 확인 후 published_at 변환 규칙 확정
-- [ ] ETag·Last-Modified 지원 여부 확인 (조건부 요청 가능 여부)
-- [ ] 피드가 최근 몇 건까지 주는지 확인해 피드별 fetch_interval 결정
-- [ ] description에 본문·이미지가 들어 있는지 확인 (화면 노출 금지 원칙에 맞게 저장 범위 결정)
+- [ ] 야구 피드: 실제 주소를 feed 테이블에 등록하고 1주일간 하루 수집량과 피드당 항목 수 측정
+  - 등록 완료 (5개, 위 표). 1주일 측정은 GitHub Actions 자동 수집을 시작한 날부터 진행
+- [x] 스포츠 전체 피드: 야구 기사 비율과 필터 기준 확정
+  - 전체 피드가 필요한 곳은 일간스포츠 하나로 줄었다 (스포츠동아는 야구 전용 피드 발견, 스포츠서울은 RSS 없음)
+  - 일간스포츠는 URL에 섹션 경로가 없어(`/article/view/<번호>`) `<category>`로 판정. 100건 중 야구 9건
+  - 제목 키워드 판정은 놓치는 기사가 많아 보조로만 쓴다 (스포츠동아 야구 피드에 적용 시 29%만 통과)
+- [x] 해외야구(MLB·NPB) 기사가 야구 피드에 섞이는지 확인
+  - 섞여 있다 (제목 기준 스포츠동아 17%, 스포츠조선 11%, 스포츠경향 13%). KBO 선수의 MLB 진출처럼 경계에 걸친 기사가 많다
+  - 결정: 수집은 그대로 하고, 화면 노출 여부는 2단계 구단 태깅에서 정한다
+- [x] pubDate 형식과 시간대 확인 후 published_at 변환 규칙 확정
+  - RFC 822 `+0900`(마이데일리·스포츠조선·스포츠동아), ISO 8601 `+09:00`(스포츠경향), 시간대 없는 `2026-12-03 20:13:58`(일간스포츠)
+  - 규칙: 시간대가 없거나 'KST'면 +09:00으로 보고, UTC로 바꿔 저장. 5곳 모두 미래 시각 0건으로 검증
+- [x] ETag·Last-Modified 지원 여부 확인
+  - 지원: 스포츠조선, 마이데일리 (마이데일리는 서버 2대의 ETag가 달라 304가 약 60%만 옴)
+  - 미지원: 스포츠경향, 스포츠동아, 일간스포츠 (매번 전체를 받지만 url_hash로 중복 저장은 없음)
+- [x] 피드가 최근 몇 건까지 주는지 확인해 피드별 fetch_interval 결정
+  - 가장 짧은 일간스포츠가 100건 ≈ 5.7시간치, 나머지는 33시간~11일치 → 전 피드 15분 유지 (기본값)
+- [x] description에 본문·이미지가 들어 있는지 확인
+  - 마이데일리는 평균 1,200자로 사실상 본문, 일간스포츠·스포츠동아는 HTML·이미지 포함
+  - 결정: HTML·맨 앞 기자명을 지우고 앞 200자만 rss_desc에 저장. `content:encoded`(본문 필드)는 읽지 않음
 - [ ] 각 사이트 이용약관·robots.txt의 RSS 이용 조건 확인
+  - robots.txt: 5개 피드 모두 수집 허용 (완료)
+  - 이용약관: 아직 확인 전
 
 ## 4. 기술 스택·인프라
 
