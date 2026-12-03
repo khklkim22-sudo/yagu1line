@@ -1,0 +1,4 @@
+# 패키지 배포용이 아니라 pytest 설정만 담는 파일
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

@@ -1,0 +1,51 @@
+# 야구한줄 — 프로젝트 규칙
+
+KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 웹 서비스 (1인 운영, 광고 수익).
+기획 `docs/PRD.md`, 설계 `docs/TECH_SPEC.md`, 스키마 원본 `docs/schema.sql`, `docs/seed.sql`.
+
+## 사용자
+- DBA(Oracle, PostgreSQL). DB·SQL은 익숙하고 Python·웹은 바이브코딩으로 배우는 중.
+- 평일 하루 약 2시간 작업 → 한 번에 끝낼 수 있는 작은 단위로 나눈다.
+- 설명·주석·커밋 메시지는 **한국어**.
+- 명령을 실행하기 전에 무엇을 하는 명령인지 한 줄로 설명한다.
+- 각 단계를 마치면 만든 것과 직접 확인할 명령을 알려 준다.
+
+## 현재 범위: 1단계 "수집 기반"
+- 포함: 저장소 구성, migrations/, RSS 수집기(collector), pytest, GitHub Actions 워크플로
+- **제외**: 사건 묶기, 요약(Claude API), 웹 화면(Next.js) — 요청이 없으면 만들지 않는다.
+
+## 절대 원칙
+- 기사 **본문은 수집·저장하지 않는다**. 저장: 제목, 링크, 발행 시각, RSS description(HTML 제거·길이 제한, 처리용, 화면 노출 금지).
+- 비밀값(DB 접속 정보, API 키)은 코드·Git에 넣지 않는다. 로컬 `.env`, 배치 GitHub Secrets.
+- **스키마 변경은 바로 하지 않는다.** 이유와 함께 먼저 제안하고, 승인되면 새 번호의 마이그레이션 파일로 추가한다.
+  이미 적용된 마이그레이션 파일은 고치지 않는다.
+- 비용: 베타까지 무료 플랜만 사용한다.
+
+## 기술 스택
+- DB: PostgreSQL (Supabase 무료), 확장 pg_trgm. 접속은 Session pooler(IPv4) URL → `DATABASE_URL`.
+- 배치: Python 3.12, GitHub Actions (공개 저장소, 15분 주기 + 수동 실행).
+- 패키지: feedparser, requests, psycopg 3, python-dotenv, PyYAML, pytest.
+- 마이그레이션 적용: Supabase SQL Editor에서 `migrations/` 번호 순서대로 수동 실행.
+
+## 수집기 규칙
+- 대상 피드: `feed.is_active = true`이고 `fetch_interval`이 지난 것.
+- 조건부 요청(ETag / Last-Modified). 200·304 = 성공 → `last_success_at`, `last_http_status` 갱신, `fail_count = 0`.
+  실패 → `fail_count + 1`. 피드 하나가 실패해도 나머지는 계속 수집한다.
+- 중복 방지: URL 정규화(추적 파라미터 제거 등) → sha256 → `url_hash`, `ON CONFLICT DO NOTHING`.
+- `needs_filter = true` 피드: `config/filter_rules.yaml` 규칙(기사 URL 섹션 경로)으로 야구 기사만 남긴다.
+  야구가 아닌 기사는 **저장하지 않고** 건수만 로그에 남긴다.
+- 날짜: pubDate → aware datetime(timestamptz). `KST`·시간대 없는 값 처리에 주의.
+- 실행 기록: 피드당 `batch_run` 한 행(job_name='collect', feed_id 포함).
+- `--dry-run`: DB는 SELECT만 한다.
+- 필터·URL 규칙처럼 자주 바뀌는 값은 코드가 아니라 `config/` 파일에 둔다.
+
+## 폴더
+- `migrations/` 번호 붙인 SQL · `config/` 규칙 YAML · `collector/` 수집기 · `tests/` pytest · `.github/workflows/`
+
+## 명령 (Windows PowerShell, 가상환경 `.venv`)
+- `.\.venv\Scripts\Activate.ps1` → 가상환경 켜기
+- `pytest -v`
+- `python -m collector inspect <URL> [--filter]` / `python -m collector run [--dry-run] [--feed-id N]`
+
+## Git
+- 커밋·push는 사용자가 요청할 때만 한다. `.env`는 절대 커밋하지 않는다.
