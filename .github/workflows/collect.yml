@@ -37,11 +37,12 @@ jobs:
     timeout-minutes: 5
 
     steps:
+      # v7은 Node.js 24로 동작한다 (v4·v5는 Node.js 20 지원 종료 경고가 뜸, 2026-12-03 교체)
       - name: 코드 내려받기
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Python 3.12 준비
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip            # requirements.txt가 바뀌지 않으면 패키지를 캐시에서 설치
