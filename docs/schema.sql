@@ -1,4 +1,5 @@
 -- 야구한줄 DB 스키마 (PostgreSQL) — 기준일 2026-12-03
+-- ※ 처음 설계한 원본이다. 이후 변경(003 CHECK, 004 status 길이 등)을 포함한 최신 상태는 migrations/ 참고.
 
 -- 기준 정보
 CREATE TABLE team (
