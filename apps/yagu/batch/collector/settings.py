@@ -11,9 +11,9 @@ from dataclasses import dataclass
 
 from dotenv import load_dotenv
 
-from collector import PROJECT_ROOT
+from collector import REPO_ROOT
 
-load_dotenv(PROJECT_ROOT / ".env")
+load_dotenv(REPO_ROOT / ".env")
 
 
 @dataclass(frozen=True)

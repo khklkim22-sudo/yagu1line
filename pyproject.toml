@@ -1,4 +1,4 @@
-# 패키지 배포용이 아니라 pytest 설정만 담는 파일
+# 패키지 배포용이 아니라 pytest 설정만 담는 파일 (저장소 최상위에서 `pytest` 실행)
 [tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["."]
+testpaths = ["apps/yagu/batch/tests"]
+pythonpath = ["apps/yagu/batch"]
