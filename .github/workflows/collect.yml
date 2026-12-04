@@ -5,6 +5,7 @@
 # - 공개 저장소에서 60일 동안 커밋이 없으면 GitHub가 스케줄을 자동으로 끈다.
 #   그러면 Actions 탭에서 다시 켜야 한다.
 # - 비밀값은 저장소 Settings > Secrets and variables > Actions의 DATABASE_URL에서만 읽는다.
+# - 수집 코드는 apps/yagu/batch(야구한줄)와 packages/newscore(공통 모듈)에 있다.
 
 name: collect
 
@@ -46,12 +47,17 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-          cache: pip            # requirements.txt가 바뀌지 않으면 패키지를 캐시에서 설치
+          cache: pip            # 아래 파일이 바뀌지 않으면 패키지를 캐시에서 설치
+          cache-dependency-path: |
+            apps/yagu/batch/requirements.txt
+            packages/newscore/pyproject.toml
 
+      # 야구한줄 배치 패키지 + 공통 모듈 newscore (모노레포, 2026-12-04)
       - name: 패키지 설치
-        run: pip install -r requirements.txt
+        run: pip install -r apps/yagu/batch/requirements.txt -e packages/newscore
 
       - name: 수집 실행
+        working-directory: apps/yagu/batch    # collector 패키지와 config/가 있는 곳
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           PYTHONUNBUFFERED: "1"   # 로그를 바로바로 출력
