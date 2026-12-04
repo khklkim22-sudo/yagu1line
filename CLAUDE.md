@@ -66,11 +66,11 @@ tools/               일회성·점검 스크립트 (compare_collect.py)
    - URL 규칙이 바뀌면 url_hash가 바뀌어 기사가 다시 저장된다. 운영 중인 서비스의 규칙 변경은 제안 먼저.
    - newscore를 고치면 `python tools/compare_collect.py`로 야구한줄 수집 결과가 그대로인지 확인한다.
 5. **저작권:** 기사 본문을 수집·저장·표시하지 않는다. `<content:encoded>` 등 본문 필드는 읽지 않는다.
-   - description은 HTML·맨 앞 기자명을 지우고 **서비스가 정한 길이만** 저장한다 (야구한줄 200자. klb는 1단계에서 정한다 — 미결정).
+   - description은 HTML·맨 앞 기자명을 지우고 **서비스가 정한 길이만** 저장한다 (야구한줄 200자, klb 200자로 시작 — 1단계 1주 측정 후 재결정).
    - `rss_desc`는 처리용이며 화면에 내보내지 않는다.
    - 요약은 원문 번역이 아니라 사실만 새로 쓴다.
 6. **시간:** DB는 timestamptz(UTC)로 저장하고, 화면과 일자별 페이지는 KST다.
-   시간대 없는 pubDate를 어느 시간대로 볼지는 서비스가 정한다 (야구한줄 KST). event_date 규칙은 klb TECH_SPEC 7-2.
+   시간대 없는 pubDate를 어느 시간대로 볼지는 서비스가 정한다 (야구한줄 KST, klb UTC). event_date 규칙은 klb TECH_SPEC 7-2.
 7. **비밀값:** 키와 접속 문자열은 코드·로그·커밋에 넣지 않는다. 로컬은 최상위 `.env`, 배치는 GitHub Secrets.
    새 환경 변수 이름은 `docs/klb/TECH_SPEC.md` 13장을 따른다.
    예외: 야구한줄은 운영 중인 `DATABASE_URL`을 유지한다 (바꾸려면 Secret·.env·코드를 함께 바꾸는 별도 작업).

@@ -263,8 +263,8 @@ CREATE TABLE batch_run (
   feed_id     int REFERENCES feed,
   started_at  timestamptz NOT NULL DEFAULT now(),
   ended_at    timestamptz,
-  status      varchar(10) NOT NULL
-              CHECK (status IN ('running','success','partial','failed','skipped')),
+  status      varchar(20) NOT NULL                    -- 2026-12-04: 10 → 20, not_modified 추가 (newscore가 304를 기록)
+              CHECK (status IN ('running','success','not_modified','partial','failed','skipped')),
   item_count  int,
   tokens_in   int,
   tokens_out  int,

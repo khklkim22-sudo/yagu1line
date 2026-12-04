@@ -67,19 +67,28 @@ result.exit_code          # 연속 실패가 alert_fail_count 이상인 피드�
 
 ## 3. 계약(TECH_SPEC 3-3)과 야구한줄 스키마의 차이
 
-0단계 결정(2026-12-04): **스키마를 바꾸지 않는다.** newscore는 두 스키마에 모두 있는 컬럼만 쓰고, 맞추는 방법은 klb 1단계 전에 따로 제안한다.
+0단계 결정(2026-12-04): **스키마를 바꾸지 않는다.** newscore는 두 스키마에 모두 있는 컬럼만 쓴다.
+
+klb 1단계 전 결정(2026-12-04) — 구현은 klb 1단계에서 한다:
+
+| 차이 | 결정 |
+| --- | --- |
+| feed.last_fetched_at | 야구한줄에 NULL 허용 컬럼 추가 (`db/yagu/migrations/007`). newscore가 두 서비스 모두 매 시도 시각을 기록. 야구한줄 수집 대상 판정(last_success_at)은 그대로 |
+| batch_run.status | klb 스키마를 varchar(20) + `not_modified`로 고침 (`docs/klb/schema.sql` 반영). 야구한줄 변경 없음 |
+| feed.source_id NULL | newscore 수집 대상 조회를 source와 LEFT JOIN으로 바꿈 (야구한줄은 NOT NULL이라 결과 같음, compare_collect로 확인) |
+| 수집 대상 판정 | 조회를 서비스가 넘길 수 있게 확장. 야구한줄은 지금 조회, klb는 TECH_SPEC 4-2(league_window) |
 
 | 테이블.컬럼 | 야구한줄 (`db/yagu/migrations`) | 계약 / klb (`docs/klb/schema.sql`) | newscore 영향 |
 | --- | --- | --- | --- |
-| feed.last_fetched_at | **없음** | 계약 컬럼, klb 수집 대상 판정에 사용 | newscore가 쓰지 않음 (미결정) |
+| feed.last_fetched_at | **없음** (007로 추가 예정) | 계약 컬럼, klb 수집 대상 판정에 사용 | 지금은 쓰지 않음 → klb 1단계에서 기록 |
 | feed.feed_type | CHECK rss·google_news·notice_page | `keyword` 추가 | newscore는 읽지 않음 |
 | feed.fetch_interval | 기본 15분 | 기본 30분 | 값만 다름, 영향 없음 |
-| feed.source_id | NOT NULL | NULL 허용 (Google 뉴스 피드) | 수집 대상 조회가 source와 내부 조인 → klb의 NULL 피드는 빠짐 (미결정) |
+| feed.source_id | NOT NULL | NULL 허용 (Google 뉴스 피드) | 수집 대상 조회가 source와 내부 조인 → klb의 NULL 피드는 빠짐 → LEFT JOIN으로 바꿀 예정 |
 | feed.needs_filter | 있음 (야구한줄 전용) | 없음 | `feed_extra_columns`로만 읽음 |
 | source.name | varchar(50) | varchar(80) | 영향 없음 |
 | article.source_id | NOT NULL | NULL 허용 | 지금은 항상 feed의 source_id를 넣음 |
 | article.status | CHECK new·clustered·excluded | matched·candidate 추가 | 야구한줄 classify는 candidate를 쓰지 않음 |
-| batch_run.status | varchar(20), CHECK running·success·**not_modified**·failed | **varchar(10)**, CHECK running·success·partial·failed·skipped | klb에서는 304 기록(`not_modified`, 12자)이 실패한다 (미결정) |
+| batch_run.status | varchar(20), CHECK running·success·**not_modified**·failed | varchar(20), CHECK running·success·not_modified·partial·failed·skipped (12/4 수정) | klb 스키마를 varchar(20) + not_modified로 고침 (해결) |
 
 ## 4. URL 정규화 규칙 (서비스별)
 
