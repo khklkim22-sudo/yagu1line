@@ -20,7 +20,7 @@
 | `packages/newscore/` | 공통 Python 패키지 — 피드 받기(조건부 요청), 파싱, URL 정규화·해시, article 적재, batch_run 기록, 알림, 공통 수집 루프 |
 | `apps/yagu/batch/` | 야구한줄 수집 배치 — `collector/`(명령·정책·야구 필터), `config/`(필터·URL 규칙), `tests/` |
 | `apps/klb/` | 코리안리거 브리핑 (README만) |
-| `db/yagu/migrations/` | 야구한줄 DB 마이그레이션 (번호 순서대로 적용, 001~006 적용됨) |
+| `db/yagu/migrations/` | 야구한줄 DB 마이그레이션 (번호 순서대로 적용, 001~007 적용됨) |
 | `db/klb/migrations/` | 코리안리거 브리핑 마이그레이션 (비어 있음) |
 | `docs/` | 공통 문서, `docs/yagu/`·`docs/klb/` 서비스별 기획·설계 |
 | `tools/` | 점검 스크립트 (`compare_collect.py`: 리팩터링 전후 수집 결과 비교) |

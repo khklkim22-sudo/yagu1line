@@ -23,8 +23,9 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
 - PostgreSQL (Supabase 무료), 확장 pg_trgm. 접속은 Session pooler(IPv4) URL → `DATABASE_URL`
   (TECH_SPEC 13장의 `YAGU_DATABASE_URL`이 아니라 운영 중인 이름을 유지한다).
 - 스키마: `public` (설정 `YAGU_DB_SCHEMA`, 기본 public, 2026-12-04 확인).
-- 마이그레이션: `db/yagu/migrations/` 001~006 적용됨. 새 번호는 007부터.
+- 마이그레이션: `db/yagu/migrations/` 001~007 적용됨. 새 번호는 008부터.
   - 006은 확장 pg_cron·pg_net과 예약 작업 `yagu-collect-dispatch` (public 테이블 변경 없음).
+  - 007은 `feed.last_fetched_at` 추가 (newscore 계약 컬럼, 값은 klb 1단계에서 newscore가 기록 시작 전까지 NULL).
   - 003의 'not_modified'가 varchar(10)을 넘어 004로 고친 일이 있다 → 새 CHECK 값은 컬럼 길이부터 확인.
 - newscore 계약과 다른 컬럼은 `docs/newscore-contract.md` 참고 (0단계에서는 스키마를 바꾸지 않기로 함).
 
