@@ -20,13 +20,13 @@ from urllib import robotparser
 from urllib.parse import urlsplit
 
 import requests
+from newscore.fetch import FetchError, fetch_feed
+from newscore.parse import parse_feed
+from newscore.urlnorm import canonical_url, clean_url, url_hash
 
-from collector.dates import KST
-from collector.fetcher import FetchError, fetch_feed
 from collector.filters import is_baseball_article
-from collector.parser import MAX_DESC_LEN, parse_feed
+from collector.policy import KST, MAX_DESC_LEN, url_rules
 from collector.settings import get_settings
-from collector.urlnorm import canonical_url, clean_url, url_hash
 
 # 해외야구 기사인지 짐작하는 단어 (점검용, 판정 기준 아님)
 OVERSEAS_HINTS = ("MLB", "메이저리그", "빅리그", "NPB", "일본프로야구",
@@ -100,7 +100,7 @@ def run_inspect(url: str, use_filter: bool = False, limit: int = 15) -> int:
     print(f"  {_check_robots(url, ua, timeout)}")
 
     # 3. 파싱 ----------------------------------------------------------------
-    feed = parse_feed(first.content or b"")
+    feed = parse_feed(first.content or b"", max_desc_len=MAX_DESC_LEN, default_tz=KST)
     items = feed.items
     _print_header("피드 내용")
     print(f"  피드 제목 : {feed.title}")
@@ -161,10 +161,11 @@ def run_inspect(url: str, use_filter: bool = False, limit: int = 15) -> int:
 
     # 6. URL ------------------------------------------------------------------
     _print_header("기사 URL")
+    rules = url_rules()
     bad = []
     for i in items:
         try:
-            clean_url(i.link)
+            clean_url(i.link, rules)
         except ValueError:
             bad.append(i)
     if bad:
@@ -178,15 +179,15 @@ def run_inspect(url: str, use_filter: bool = False, limit: int = 15) -> int:
     print("  섹션 경로   : (filter_rules.yaml include_paths 작성용)")
     for sec, n in sections.most_common(10):
         print(f"    {n:4d}건  {sec}")
-    changed = [i for i in items if clean_url(i.link) != i.link]
+    changed = [i for i in items if clean_url(i.link, rules) != i.link]
     print(f"  추적 파라미터 등이 지워진 링크 {len(changed)}건")
     for i in changed[:2]:
-        print(f"    {i.link}\n      → {clean_url(i.link)}")
-    hashes = Counter(url_hash(i.link) for i in items)
+        print(f"    {i.link}\n      → {clean_url(i.link, rules)}")
+    hashes = Counter(url_hash(i.link, rules) for i in items)
     dup = sum(n - 1 for n in hashes.values() if n > 1)
     print(f"  피드 안 중복 기사 {dup}건 (정규화 후 같은 주소)")
     if items:
-        print(f"  해시용 주소 예: {canonical_url(items[0].link)}")
+        print(f"  해시용 주소 예: {canonical_url(items[0].link, rules)}")
 
     # 7. 해외야구 --------------------------------------------------------------
     overseas = [i for i in items if any(h.casefold() in i.title.casefold() for h in OVERSEAS_HINTS)]

@@ -1,4 +1,6 @@
 # 패키지 배포용이 아니라 pytest 설정만 담는 파일 (저장소 최상위에서 `pytest` 실행)
+# newscore 설치 설정은 packages/newscore/pyproject.toml
 [tool.pytest.ini_options]
-testpaths = ["apps/yagu/batch/tests"]
-pythonpath = ["apps/yagu/batch"]
+testpaths = ["packages/newscore/tests", "apps/yagu/batch/tests"]
+# 설치하지 않아도 테스트가 돌도록 경로를 직접 추가한다
+pythonpath = ["packages/newscore", "apps/yagu/batch"]

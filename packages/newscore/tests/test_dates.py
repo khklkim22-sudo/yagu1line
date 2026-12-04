@@ -1,10 +1,15 @@
 """pubDate 변환 테스트."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from functools import partial
 
 import pytest
 
-from collector.dates import parse_pub_date
+from newscore.dates import parse_pub_date as _parse_pub_date
+
+KST = timezone(timedelta(hours=9), "KST")
+# 시간대 없는 값의 기준 시간대는 서비스가 넘긴다. 여기서는 야구한줄과 같은 KST로 검사한다.
+parse_pub_date = partial(_parse_pub_date, default_tz=KST)
 
 # 기준 시각: 한국 시각 2026-12-03 19:30:00 = UTC 10:30:00
 EXPECTED = datetime(2026, 12, 3, 10, 30, 0, tzinfo=timezone.utc)

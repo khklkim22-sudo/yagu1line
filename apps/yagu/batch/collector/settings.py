@@ -19,6 +19,7 @@ load_dotenv(REPO_ROOT / ".env")
 @dataclass(frozen=True)
 class Settings:
     database_url: str | None
+    db_schema: str            # 야구한줄 테이블이 있는 스키마 (2026-12-04 확인: public)
     user_agent: str
     timeout: float
 
@@ -26,6 +27,7 @@ class Settings:
 def get_settings() -> Settings:
     return Settings(
         database_url=os.getenv("DATABASE_URL") or None,
+        db_schema=os.getenv("YAGU_DB_SCHEMA") or "public",
         user_agent=os.getenv("COLLECTOR_USER_AGENT") or "yagu1line-collector/0.1",
         timeout=float(os.getenv("COLLECTOR_TIMEOUT") or 15),
     )

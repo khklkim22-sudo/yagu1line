@@ -1,0 +1,20 @@
+# newscore 설치 설정. 저장소 최상위에서 `pip install -e packages/newscore`로 설치한다.
+# 버전 고정은 각 서비스의 requirements.txt에서 한다 (예: apps/yagu/batch/requirements.txt).
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "newscore"
+version = "0.1.0"
+description = "야구한줄·코리안리거 브리핑 공통 뉴스 수집 모듈"
+requires-python = ">=3.11"
+dependencies = [
+    "feedparser>=6.0",
+    "requests>=2.31",
+    "psycopg[binary]>=3.1",
+    "PyYAML>=6.0",
+]
+
+[tool.setuptools]
+packages = ["newscore"]

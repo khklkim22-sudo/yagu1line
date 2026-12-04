@@ -7,8 +7,8 @@
 
 시간대 처리
 - 'KST'는 표준 약어가 아니라서 파이썬이 모른다 → +0900으로 바꿔서 해석한다.
-- 시간대가 없는 값('-0000' 포함)은 default_tz(기본 KST)로 본다.
-  실제 피드가 어떻게 주는지는 inspect 명령으로 확인 후 이 규칙을 확정한다.
+- 시간대가 없는 값('-0000' 포함)은 default_tz로 본다. 서비스마다 다르므로 기본값을 두지 않고
+  호출하는 쪽이 반드시 넘긴다 (야구한줄은 KST).
 - 결과는 UTC로 바꿔서 돌려준다. PostgreSQL timestamptz는 내부적으로 UTC로 저장하므로
   어느 시간대로 넘겨도 같은 시각이지만, 로그를 읽기 쉽게 하나로 맞춘다.
 
@@ -63,7 +63,7 @@ def _try_extra_formats(text: str) -> datetime | None:
     return None
 
 
-def parse_pub_date(raw: str | None, default_tz: timezone = KST) -> datetime | None:
+def parse_pub_date(raw: str | None, *, default_tz: timezone) -> datetime | None:
     """pubDate 문자열을 UTC aware datetime으로 바꾼다. 해석할 수 없으면 None."""
     if raw is None:
         return None
