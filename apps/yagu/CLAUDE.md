@@ -1,0 +1,74 @@
+# 야구한줄 — 서비스 규칙 (apps/yagu)
+
+공통 규칙(사용자, 운영 DB 보호, 저작권, 비밀값, Git 등)은 저장소 최상위 `CLAUDE.md`에 있다. 이 파일은 야구한줄에만 해당하는 규칙이다.
+
+KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 웹 서비스 (1인 운영, 광고 수익).
+기획 `docs/yagu/PRD.md`, 설계 `docs/yagu/TECH_SPEC.md`, 스키마 원본 `docs/yagu/schema.sql`, `docs/yagu/seed.sql`
+(원본은 처음 설계본이고, 최신 상태는 `db/yagu/migrations/`).
+
+## 현재 범위: 1단계 "수집 기반" (완료, 운영 중)
+- 포함: 수집기(`apps/yagu/batch`), 마이그레이션(`db/yagu/migrations/`), pytest, GitHub Actions 수집 워크플로
+- **제외**: 사건 묶기, 요약(Claude API), 웹 화면(Next.js, 예정 위치 `apps/yagu/web/`) — 요청이 없으면 만들지 않는다.
+- 개발 일정(TECH_SPEC 로드맵 기간)은 유지한다. 저작권 확인은 병행하며 베타 공개 전 조건으로만 둔다.
+
+## 야구한줄 원칙 (공통 저작권 원칙에 더해)
+- 저장: 제목, 링크, 발행 시각, RSS description(처리용, 화면 노출 금지).
+- description은 HTML·맨 앞 기자명을 지우고 **앞 200자만** 저장한다
+  (`apps/yagu/batch/collector/policy.py` MAX_DESC_LEN → newscore에 넘김).
+  피드에 따라 description이 사실상 본문이기 때문이다 (마이데일리 평균 1,200자 이상, 2026-12-03 확인).
+- **미결정 사항**(`docs/yagu/PRD.md` 9장)은 임의로 정하지 않는다. 관련 작업이 나오면 해당 항목을 알려 주고 묻는다.
+  특히 매체 이용 조건(스포츠동아·스포츠경향의 상업적 이용 사전 허락)과 rss_desc 사용 범위.
+
+## DB
+- PostgreSQL (Supabase 무료), 확장 pg_trgm. 접속은 Session pooler(IPv4) URL → `DATABASE_URL`
+  (TECH_SPEC 13장의 `YAGU_DATABASE_URL`이 아니라 운영 중인 이름을 유지한다).
+- 스키마: `public` (설정 `YAGU_DB_SCHEMA`, 기본 public, 2026-12-04 확인).
+- 마이그레이션: `db/yagu/migrations/` 001~005 적용됨. 새 번호는 006부터.
+  - 003의 'not_modified'가 varchar(10)을 넘어 004로 고친 일이 있다 → 새 CHECK 값은 컬럼 길이부터 확인.
+- newscore 계약과 다른 컬럼은 `docs/newscore-contract.md` 참고 (0단계에서는 스키마를 바꾸지 않기로 함).
+
+## 수집기 규칙
+- 공통 수집 루프는 `packages/newscore`, 야구한줄 값과 판단은 `apps/yagu/batch/collector/policy.py`.
+- 대상 피드: `feed.is_active = true`이고 `last_success_at + fetch_interval - 5분`이 지난 것 (Actions 지연 대비 여유 5분).
+- 조건부 요청(ETag / Last-Modified). 200·304 = 성공 → `last_success_at`, `last_http_status` 갱신, `fail_count = 0`.
+  실패 → `fail_count + 1`. 피드 하나가 실패해도 나머지는 계속 수집한다. 연속 3회 실패면 종료 코드 1.
+- 중복 방지: URL 정규화(추적 파라미터 제거, 호스트 별칭) → sha256 → `url_hash`, `ON CONFLICT DO NOTHING`.
+  규칙은 `apps/yagu/batch/config/url_rules.yaml` (www 유지 방식). **바꾸면 url_hash가 바뀌어 기사가 다시 저장된다** → 제안 먼저.
+- `needs_filter = true` 피드: `apps/yagu/batch/config/filter_rules.yaml` 규칙(URL 섹션 경로·RSS 카테고리)으로 야구 기사만 남긴다
+  (`policy.classify` → keep / exclude). 야구가 아닌 기사는 **저장하지 않고** 건수만 로그에 남긴다. 후보(candidate)는 쓰지 않는다.
+- 날짜: pubDate → aware datetime(timestamptz). `KST`·시간대 없는 값은 KST로 본다.
+- 실행 기록: 피드당 `batch_run` 한 행(job_name='collect', feed_id 포함).
+- `--dry-run`: DB는 SELECT만 한다.
+- 필터·URL 규칙처럼 자주 바뀌는 값은 코드가 아니라 `apps/yagu/batch/config/` 파일에 둔다.
+
+## 피드별 메모 (2026-12-03 점검, migrations/005로 등록)
+| feed_id | 매체 | 주소 | filter | 메모 |
+| --- | --- | --- | --- | --- |
+| 2 | 마이데일리 | www.mydaily.co.kr/kbo_rss.xml | - | 100건≈67h, desc 평균 1,200자(본문), 서버 2대라 304는 약 60% |
+| 3 | 스포츠조선 | www.sportschosun.com/rss/index_bs.htm | - | 100건≈33h, 304 지원. `index_bb`는 **농구** |
+| 4 | 스포츠경향 | sports.khan.co.kr/rss/baseball | - | 30건≈49h, 조건부 요청 없음, 국내+해외 |
+| 5 | 스포츠동아 | rss.donga.com/sportsdonga/baseball.xml | - | 100건≈11일, desc에 HTML·이미지 |
+| 6 | 일간스포츠 | isplus.com/rss | ✔ | 전체 기사 100건≈**5.7h**, pubDate 시간대 없음(KST), `<category>프로야구`로 판정 |
+- 스포츠서울: 공개 RSS를 찾지 못해 보류 (Google 뉴스 RSS는 원문 URL 변환 기능이 먼저 필요).
+- 해외야구: 야구 피드는 해외야구까지 그대로 수집하고, 노출 여부는 2단계 태깅에서 정한다.
+- 키워드 필터는 놓치는 기사가 많다(스포츠동아 야구 피드에서 29%만 통과). 경로·카테고리 규칙을 우선한다.
+
+## 폴더 (apps/yagu)
+```
+batch/
+├─ collector/      __main__(명령), run(실행·종료 코드), policy(야구한줄 값·classify),
+│                  filters(야구 필터), inspect_feed(피드 점검), settings(.env·환경 변수)
+├─ config/         filter_rules.yaml, url_rules.yaml
+├─ tests/          야구한줄 pytest (공통 모듈 테스트는 packages/newscore/tests)
+└─ requirements.txt  고정 버전 (Python 3.12)
+```
+
+## 명령 (Windows PowerShell, 가상환경 `.venv`는 저장소 최상위)
+```powershell
+.\.venv\Scripts\Activate.ps1                      # 가상환경 켜기 (최상위에서)
+cd apps\yagu\batch                                # 수집기는 이 폴더에서 실행
+python -m collector inspect <URL> [--filter]      # DB 없이 피드 하나 점검
+python -m collector run --dry-run [--feed-id N]   # DB 쓰기 없이 확인
+python -m collector run [--feed-id N]             # 실제 수집
+```
+- 자동 수집: `.github/workflows/collect.yml` (매시 7·22·37·52분 + 수동 실행, Secret `DATABASE_URL`).

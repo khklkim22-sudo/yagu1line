@@ -1,71 +1,107 @@
-# 야구한줄 — 프로젝트 규칙
+# CLAUDE.md
 
-KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 웹 서비스 (1인 운영, 광고 수익).
-기획 `docs/PRD.md`, 설계 `docs/TECH_SPEC.md`, 스키마 원본 `docs/schema.sql`, `docs/seed.sql`.
+1인 개발자가 운영하는 스포츠 뉴스 사이트 두 개의 모노레포다 (광고 수익).
+
+- **야구한줄** (`apps/yagu`): KBO 뉴스를 사건별로 묶어 요약. 1단계(수집 배치·스키마) 완료, 운영 중.
+  서비스 규칙은 **`apps/yagu/CLAUDE.md`** — 야구한줄 작업 전에 반드시 읽는다.
+- **코리안리거 브리핑** (`apps/klb`): 해외파 한국 선수에 대한 외신을 선수별로 묶어 한국어 한 줄로 요약. 아직 코드 없음.
+- 두 서비스는 별도 사이트이고, 수집·정규화·적재·배치 기록·알림(이후 LLM 호출)은 `packages/newscore`를 함께 쓴다.
 
 ## 사용자
 - DBA(Oracle, PostgreSQL). DB·SQL은 익숙하고 Python·웹은 바이브코딩으로 배우는 중.
 - 평일 하루 약 2시간 작업 → 한 번에 끝낼 수 있는 작은 단위로 나눈다.
 - 설명·주석·커밋 메시지는 **한국어**.
 - 명령을 실행하기 전에 무엇을 하는 명령인지 한 줄로 설명한다.
-- 각 단계를 마치면 만든 것과 직접 확인할 명령을 알려 준다.
 
-## 현재 범위: 1단계 "수집 기반"
-- 포함: 저장소 구성, migrations/, RSS 수집기(collector), pytest, GitHub Actions 워크플로
-- **제외**: 사건 묶기, 요약(Claude API), 웹 화면(Next.js) — 요청이 없으면 만들지 않는다.
+## 작업 전에 읽을 문서
 
-## 절대 원칙
-- 기사 **본문은 수집·저장하지 않는다**. 저장: 제목, 링크, 발행 시각, RSS description(처리용, 화면 노출 금지).
-  - description은 HTML·맨 앞 기자명을 지우고 **앞 200자만** 저장한다 (`collector/parser.py` MAX_DESC_LEN).
-    피드에 따라 description이 사실상 본문이기 때문이다 (마이데일리 평균 1,200자 이상, 2026-12-03 확인).
-  - `<content:encoded>` 등 본문 필드는 읽지 않는다.
-- 비밀값(DB 접속 정보, API 키)은 코드·Git에 넣지 않는다. 로컬 `.env`, 배치 GitHub Secrets.
-- **스키마 변경은 바로 하지 않는다.** 이유와 함께 먼저 제안하고, 승인되면 새 번호의 마이그레이션 파일로 추가한다.
-  이미 적용된 마이그레이션 파일은 고치지 않는다.
-- 비용: 베타까지 무료 플랜만 사용한다.
-- **미결정 사항**(`docs/PRD.md` 9장)은 임의로 정하지 않는다. 관련 작업이 나오면 해당 항목을 알려 주고 사용자에게 묻는다.
-  특히 매체 이용 조건(스포츠동아·스포츠경향의 상업적 이용 사전 허락)과 rss_desc 사용 범위.
-- 개발 일정(TECH_SPEC 로드맵 기간)은 유지한다. 저작권 확인은 병행하며 베타 공개 전 조건으로만 둔다.
+| 문서 | 언제 읽나 |
+| --- | --- |
+| `apps/yagu/CLAUDE.md` | 야구한줄 코드·DB·피드를 다룰 때 |
+| `docs/yagu/PRD.md`, `docs/yagu/TECH_SPEC.md` | 야구한줄 기능·구현 규칙 |
+| `docs/klb/PRD.md` | 코리안리거 기능·화면·범위를 정할 때 |
+| `docs/klb/TECH_SPEC.md` | 코리안리거 구현 규칙(매칭, 묶기, 요약, 스케줄, 권한), 단계별 완료 기준(14장) |
+| `docs/klb/schema.sql` | klb 테이블을 만들거나 바꿀 때 (최종 스키마의 원본) |
+| `docs/klb/seed.sql` | klb 초기 데이터를 넣거나 시드 선수를 바꿀 때 |
+| `docs/newscore-contract.md` | newscore가 읽고 쓰는 컬럼·인터페이스를 바꿀 때 (TECH_SPEC 3-3) |
 
-## 기술 스택
-- DB: PostgreSQL (Supabase 무료), 확장 pg_trgm. 접속은 Session pooler(IPv4) URL → `DATABASE_URL`.
-- 배치: Python 3.12, GitHub Actions (공개 저장소, 15분 주기 + 수동 실행).
-- 패키지: feedparser, requests, psycopg 3, python-dotenv, PyYAML, pytest.
-- 마이그레이션 적용: Supabase SQL Editor에서 `migrations/` 번호 순서대로 수동 실행. 현재 001~005 적용됨.
-  - 새 CHECK 값·컬럼 값을 정할 때는 **컬럼 길이**도 확인한다 (003의 'not_modified'가 varchar(10)을 넘어 004로 고침).
-  - 확인용 INSERT·UPDATE를 안내할 때는 `begin; … rollback;`으로 감싼다.
+문서와 코드가 다르면 임의로 맞추지 말고 나에게 먼저 알려라.
 
-## 수집기 규칙
-- 대상 피드: `feed.is_active = true`이고 `fetch_interval`이 지난 것.
-- 조건부 요청(ETag / Last-Modified). 200·304 = 성공 → `last_success_at`, `last_http_status` 갱신, `fail_count = 0`.
-  실패 → `fail_count + 1`. 피드 하나가 실패해도 나머지는 계속 수집한다.
-- 중복 방지: URL 정규화(추적 파라미터 제거 등) → sha256 → `url_hash`, `ON CONFLICT DO NOTHING`.
-- `needs_filter = true` 피드: `config/filter_rules.yaml` 규칙(기사 URL 섹션 경로)으로 야구 기사만 남긴다.
-  야구가 아닌 기사는 **저장하지 않고** 건수만 로그에 남긴다.
-- 날짜: pubDate → aware datetime(timestamptz). `KST`·시간대 없는 값 처리에 주의.
-- 실행 기록: 피드당 `batch_run` 한 행(job_name='collect', feed_id 포함).
-- `--dry-run`: DB는 SELECT만 한다.
-- 필터·URL 규칙처럼 자주 바뀌는 값은 코드가 아니라 `config/` 파일에 둔다.
-
-## 피드별 메모 (2026-12-03 점검, migrations/005로 등록)
-| feed_id | 매체 | 주소 | filter | 메모 |
-| --- | --- | --- | --- | --- |
-| 2 | 마이데일리 | www.mydaily.co.kr/kbo_rss.xml | - | 100건≈67h, desc 평균 1,200자(본문), 서버 2대라 304는 약 60% |
-| 3 | 스포츠조선 | www.sportschosun.com/rss/index_bs.htm | - | 100건≈33h, 304 지원. `index_bb`는 **농구** |
-| 4 | 스포츠경향 | sports.khan.co.kr/rss/baseball | - | 30건≈49h, 조건부 요청 없음, 국내+해외 |
-| 5 | 스포츠동아 | rss.donga.com/sportsdonga/baseball.xml | - | 100건≈11일, desc에 HTML·이미지 |
-| 6 | 일간스포츠 | isplus.com/rss | ✔ | 전체 기사 100건≈**5.7h**, pubDate 시간대 없음(KST), `<category>프로야구`로 판정 |
-- 스포츠서울: 공개 RSS를 찾지 못해 보류 (Google 뉴스 RSS는 원문 URL 변환 기능이 먼저 필요).
-- 해외야구: 야구 피드는 해외야구까지 그대로 수집하고, 노출 여부는 2단계 태깅에서 정한다.
-- 키워드 필터는 놓치는 기사가 많다(스포츠동아 야구 피드에서 29%만 통과). 경로·카테고리 규칙을 우선한다.
+## 현재 단계
+- 0단계: 모노레포 전환 + newscore 추출 (야구한줄 동작은 그대로). `refactor/monorepo` 브랜치, main 병합 전 (2026-12-04).
+- 다음: 코리안리거 1단계 (수집·선수 매칭·후보 발견).
+- 야구한줄은 1단계 상태로 운영을 유지한다. 2단계(묶기·요약)와 웹은 요청이 있을 때만 한다.
+- 단계별 완료 기준은 `docs/klb/TECH_SPEC.md` 14장을 따른다.
 
 ## 폴더
-- `migrations/` 번호 붙인 SQL · `config/` 규칙 YAML · `collector/` 수집기 · `tests/` pytest · `.github/workflows/`
 
-## 명령 (Windows PowerShell, 가상환경 `.venv`)
-- `.\.venv\Scripts\Activate.ps1` → 가상환경 켜기
-- `pytest -v`
-- `python -m collector inspect <URL> [--filter]` / `python -m collector run [--dry-run] [--feed-id N]`
+```
+packages/newscore/   공통 Python 패키지 (서비스 로직을 넣지 않는다) — newscore/, tests/
+apps/yagu/batch/     야구한줄 수집 배치 — collector/, config/, tests/, requirements.txt
+apps/yagu/web/       야구한줄 웹 (아직 없음)
+apps/klb/            코리안리거 브리핑 (README.md만, 예정: batch/ web/)
+db/yagu/migrations/  야구한줄 마이그레이션 (001~005 적용됨)
+db/klb/migrations/   코리안리거 마이그레이션 (비어 있음)
+docs/                공통 문서 (newscore-contract.md)
+docs/yagu/           야구한줄 기획·설계 문서
+docs/klb/            코리안리거 브리핑 기획·설계 문서
+tools/               일회성·점검 스크립트 (compare_collect.py)
+.github/workflows/   collect.yml (야구한줄 수집)
+```
 
-## Git
-- 커밋·push는 사용자가 요청할 때만 한다. `.env`는 절대 커밋하지 않는다.
+## 반드시 지킬 것
+
+1. **계획 먼저:** 파일을 여러 개 고치는 작업은 먼저 계획(바뀌는 파일, 이유, 확인 방법)을 보여주고 승인을 받는다.
+2. **운영 DB 보호:** DROP, TRUNCATE, DELETE, ALTER, 컬럼 삭제·이름 변경을 직접 실행하지 않는다.
+   - 스키마 변경은 바로 하지 않는다. 이유와 함께 제안하고, 승인되면 `db/<서비스>/migrations/`에 새 번호 SQL 파일로만 만든다.
+     적용은 사용자가 Supabase SQL Editor에서 번호 순서대로 수동 실행한다.
+   - 이미 적용된 마이그레이션 파일은 고치지 않는다.
+   - 새 CHECK 값·컬럼 값을 정할 때는 **컬럼 길이**도 확인한다.
+   - 확인용 INSERT·UPDATE를 안내할 때는 `begin; … rollback;`으로 감싼다.
+3. **스키마 분리:** 코리안리거 객체는 `klb` 스키마에만 만든다. 야구한줄 스키마(`public`)는 건드리지 않는다.
+   예외: newscore 계약 컬럼을 맞출 때만 제안 → 승인 → `db/yagu/migrations/` 새 번호 파일로 바꾼다.
+4. **공통 모듈 경계:** newscore에는 "기사를 가져와 저장하는 일"만 둔다. "우리 기사인가" 판단은 서비스가 `classify`로 주입한다.
+   - 원칙과 직결되는 값(description 길이, 기본 시간대, URL 규칙, 알림 횟수)은 newscore에 기본값을 두지 않고 서비스가 넘긴다.
+   - 계약 컬럼을 바꾸면 두 서비스 스키마와 `docs/newscore-contract.md`를 함께 고친다.
+   - URL 규칙이 바뀌면 url_hash가 바뀌어 기사가 다시 저장된다. 운영 중인 서비스의 규칙 변경은 제안 먼저.
+   - newscore를 고치면 `python tools/compare_collect.py`로 야구한줄 수집 결과가 그대로인지 확인한다.
+5. **저작권:** 기사 본문을 수집·저장·표시하지 않는다. `<content:encoded>` 등 본문 필드는 읽지 않는다.
+   - description은 HTML·맨 앞 기자명을 지우고 **서비스가 정한 길이만** 저장한다 (야구한줄 200자. klb는 1단계에서 정한다 — 미결정).
+   - `rss_desc`는 처리용이며 화면에 내보내지 않는다.
+   - 요약은 원문 번역이 아니라 사실만 새로 쓴다.
+6. **시간:** DB는 timestamptz(UTC)로 저장하고, 화면과 일자별 페이지는 KST다.
+   시간대 없는 pubDate를 어느 시간대로 볼지는 서비스가 정한다 (야구한줄 KST). event_date 규칙은 klb TECH_SPEC 7-2.
+7. **비밀값:** 키와 접속 문자열은 코드·로그·커밋에 넣지 않는다. 로컬은 최상위 `.env`, 배치는 GitHub Secrets.
+   새 환경 변수 이름은 `docs/klb/TECH_SPEC.md` 13장을 따른다.
+   예외: 야구한줄은 운영 중인 `DATABASE_URL`을 유지한다 (바꾸려면 Secret·.env·코드를 함께 바꾸는 별도 작업).
+8. **미결정 사항:** 임의로 정하지 않는다. 관련 작업이 나오면 해당 항목을 알려 주고 묻는다
+   (`docs/yagu/PRD.md` 9장, klb TECH_SPEC의 [결정 필요]·[검증] 항목).
+9. **비용:** 베타까지 무료 플랜만 사용한다.
+10. **GitHub Actions:** 스케줄을 바꾸면 월 실행 시간 영향을 함께 적는다 (klb TECH_SPEC 11장. 공개 저장소는 표준 러너 시간 제한 없음).
+11. **의존성:** 새 라이브러리는 꼭 필요할 때만 추가하고 이유를 적는다. 버전 고정은 서비스의 `requirements.txt`에서 한다.
+12. **Git:** 커밋·push는 사용자가 요청할 때만 한다. `.env`는 절대 커밋하지 않는다. 파일 이동은 `git mv`로 이력을 유지한다.
+
+## 명령어 (Windows PowerShell, 저장소 최상위, 가상환경 `.venv`)
+
+```powershell
+.\.venv\Scripts\Activate.ps1                                          # 가상환경 켜기
+pip install -r apps/yagu/batch/requirements.txt -e packages/newscore  # 처음 한 번 (newscore는 편집 가능 모드)
+
+# 테스트
+pytest -q                          # 전체 (newscore + 야구한줄)
+pytest packages/newscore           # newscore만
+python tools/compare_collect.py    # newscore 변경 후: 리팩터링 전(before-monorepo)과 야구한줄 수집 결과 비교 (DB 읽기만)
+
+# 야구한줄 수집 (dry-run, DB 쓰기 없음) — apps/yagu/batch에서 실행
+cd apps\yagu\batch
+python -m collector run --dry-run
+cd ..\..\..
+
+# 코리안리거 스키마·시드 적용: klb 1단계에서 db/klb/migrations/로 정리한 뒤
+# Supabase SQL Editor에서 번호 순서대로 실행한다 (원본: docs/klb/schema.sql, docs/klb/seed.sql)
+```
+
+## 작업을 마칠 때
+
+- 무엇을 바꿨는지, 테스트 결과, 내가 직접 확인할 것(명령 포함)을 짧게 정리한다.
+- 결정이 바뀌었으면 해당 문서(PRD·TECH_SPEC·이 파일)도 같이 고친다.

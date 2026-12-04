@@ -1,8 +1,9 @@
 # 야구한줄 기술 설계서 (TECH_SPEC)
 
 - 기준일: 2026-12-03 (3장 수집 소스는 1단계 피드 점검 결과로 갱신)
-- 범위: 어떻게 만드는가. 제품 요구사항은 `docs/PRD.md` 참고.
-- 관련 파일: DB 스키마 `docs/schema.sql`, 초기 데이터 `docs/seed.sql`
+- 범위: 어떻게 만드는가. 제품 요구사항은 `docs/yagu/PRD.md` 참고.
+- 관련 파일: DB 스키마 `docs/yagu/schema.sql`, 초기 데이터 `docs/yagu/seed.sql` (최신 상태는 `db/yagu/migrations/`)
+- 코드 위치 (2026-12-04 모노레포 전환): 수집기 `apps/yagu/batch/`, 공통 모듈 `packages/newscore/` (`docs/newscore-contract.md`)
 
 ## 1. 데이터 수집·처리 파이프라인
 
@@ -22,7 +23,7 @@
 
 ## 2. 데이터 모델 (ERD)
 
-중심 테이블은 '사건 카드(story)'. 기사는 카드에 N:1로 묶이고, 카드는 구단·선수·이슈와 N:M으로 연결된다. PostgreSQL 기준이며 전체 DDL은 `docs/schema.sql`.
+중심 테이블은 '사건 카드(story)'. 기사는 카드에 N:1로 묶이고, 카드는 구단·선수·이슈와 N:M으로 연결된다. PostgreSQL 기준이며 전체 DDL은 `docs/yagu/schema.sql`.
 
 ```text
 source (매체) 1 ─ N feed (피드 주소) 1 ─ N article (수집 기사)
@@ -49,7 +50,7 @@ batch_run: 배치 실행 기록 (수집·묶기·요약, API 토큰 사용량)
 ## 3. 수집 소스
 
 주력은 스포츠신문 5종, 보조로 KBO 전용 피드를 공개한 마이데일리.
-피드 주소는 1단계에서 점검 명령(`python -m collector inspect`)으로 확인한 뒤 `migrations/005_add_feeds.sql`로 등록했다.
+피드 주소는 1단계에서 점검 명령(`python -m collector inspect`)으로 확인한 뒤 `db/yagu/migrations/005_add_feeds.sql`로 등록했다.
 
 | 매체 | 피드 주소 (2026-12-03 점검) | needs_filter | 비고 |
 | --- | --- | --- | --- |

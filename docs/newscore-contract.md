@@ -1,0 +1,102 @@
+# newscore 계약 (공통 모듈이 읽고 쓰는 것)
+
+- 기준: `packages/newscore` 0.1.0 (2026-12-04, 0단계)
+- 관련: `docs/klb/TECH_SPEC.md` 3장(공통 모듈), 6장(URL 정규화), 13장(환경 변수)
+- 이 문서의 컬럼·인터페이스를 바꾸면 **두 서비스 스키마와 이 문서를 함께 고친다** (최상위 CLAUDE.md 4번).
+
+## 1. 인터페이스
+
+```python
+from newscore.pipeline import run_collect, CollectOptions
+
+result = run_collect(conn, schema, classify, options=CollectOptions(...))
+result.exit_code          # 연속 실패가 alert_fail_count 이상인 피드가 있으면 1
+```
+
+| 이름 | 내용 |
+| --- | --- |
+| `conn` | psycopg 3 연결. 서비스가 열고 닫는다 (`newscore.store.connect` 사용 가능) |
+| `schema` | 서비스의 DB 스키마 이름. 모든 SQL에 `"스키마"."테이블"`로 붙는다 |
+| `classify(item) -> 'keep' \| 'candidate' \| 'exclude'` | 서비스의 "우리 기사인가" 판단. keep → status `new`로 저장, candidate → status `candidate`로 저장, exclude → 저장하지 않고 건수만 기록 |
+
+### CollectOptions
+
+기본값이 **없는** 항목은 서비스의 원칙·운영 결정이라 서비스가 반드시 넘긴다.
+
+| 항목 | 기본값 | 야구한줄 값 (`apps/yagu/batch/collector/policy.py`) |
+| --- | --- | --- |
+| `max_desc_len` | 없음 | 200 (본문 저장 금지 원칙) |
+| `default_tz` | 없음 | KST (+9) |
+| `url_rules` | 없음 | `apps/yagu/batch/config/url_rules.yaml` |
+| `alert_fail_count` | 없음 | 3 |
+| `due_grace` | 없음 | `'5 minutes'` |
+| `user_agent`, `timeout` | 없음 | 환경 변수 `COLLECTOR_USER_AGENT`, `COLLECTOR_TIMEOUT` |
+| `job_name` | `'collect'` | 기본값 |
+| `feed_extra_columns` | `()` | `('needs_filter',)` |
+| `dry_run`, `feed_id` | `False`, `None` | 명령줄 옵션 |
+| `notifier` | `ConsoleNotifier` (로그 출력) | 기본값 (종료 코드 1 → GitHub 실패 메일) |
+
+### Item (classify에 넘기는 기사 항목)
+
+| 필드 | 계약(3-1) | 내용 |
+| --- | --- | --- |
+| url | ✔ | 저장용으로 정리한 링크 (추적 파라미터·#조각 제거) |
+| title | ✔ | 제목 (HTML 제거) |
+| desc | ✔ | 정리·길이 제한된 description |
+| published_at | ✔ | UTC aware datetime. 해석 실패면 None (적재 시 DB 시각으로 대체) |
+| source_name | ✔ | feed → source.name |
+| source_url | ✔ | RSS `<source url>` (Google 뉴스 경유 피드의 원 매체). 없으면 None |
+| lang | ✔ | 지금은 None (klb 1단계에서 feed.lang 연결 예정) |
+| categories | **추가** | RSS `<category>` 값. 야구한줄 일간스포츠 필터가 이 값으로 판정한다 |
+| feed_id | **추가** | 수집 경로 |
+| feed_attrs | **추가** | `feed_extra_columns`로 읽은 서비스 전용 feed 컬럼 (야구한줄: needs_filter) |
+
+## 2. 읽고 쓰는 컬럼 (코드 기준)
+
+| 테이블 | 읽기 | 쓰기 | 모듈 |
+| --- | --- | --- | --- |
+| source | source_id, name, is_active | - | store.fetch_due_feeds |
+| feed | feed_id, source_id, feed_url, etag, last_modified, fail_count, is_active, last_success_at, fetch_interval (+ feed_extra_columns) | last_success_at, last_http_status, etag, last_modified, fail_count | store |
+| article | url_hash (dry-run 중복 확인) | source_id, feed_id, url, url_hash, title, rss_desc, published_at, status (`ON CONFLICT (url_hash) DO NOTHING`) | store |
+| batch_run | - | job_name, feed_id, status, ended_at, item_count, error_msg, tokens_in, tokens_out | batchlog |
+
+- 수집 대상: `is_active`(feed·source 모두) 이고 `last_success_at is null or last_success_at + fetch_interval - due_grace <= now()`.
+  klb의 league_window 주기(TECH_SPEC 4-2)는 아직 없다 → klb 1단계에서 조회 방식을 주입할 수 있게 확장한다.
+- `feed.last_fetched_at`(계약 컬럼)은 **읽지도 쓰지도 않는다.** 야구한줄 스키마에 없기 때문이다 (아래 3장).
+- batch_run.status 값: `running` → `success` / `not_modified`(304) / `failed`.
+
+## 3. 계약(TECH_SPEC 3-3)과 야구한줄 스키마의 차이
+
+0단계 결정(2026-12-04): **스키마를 바꾸지 않는다.** newscore는 두 스키마에 모두 있는 컬럼만 쓰고, 맞추는 방법은 klb 1단계 전에 따로 제안한다.
+
+| 테이블.컬럼 | 야구한줄 (`db/yagu/migrations`) | 계약 / klb (`docs/klb/schema.sql`) | newscore 영향 |
+| --- | --- | --- | --- |
+| feed.last_fetched_at | **없음** | 계약 컬럼, klb 수집 대상 판정에 사용 | newscore가 쓰지 않음 (미결정) |
+| feed.feed_type | CHECK rss·google_news·notice_page | `keyword` 추가 | newscore는 읽지 않음 |
+| feed.fetch_interval | 기본 15분 | 기본 30분 | 값만 다름, 영향 없음 |
+| feed.source_id | NOT NULL | NULL 허용 (Google 뉴스 피드) | 수집 대상 조회가 source와 내부 조인 → klb의 NULL 피드는 빠짐 (미결정) |
+| feed.needs_filter | 있음 (야구한줄 전용) | 없음 | `feed_extra_columns`로만 읽음 |
+| source.name | varchar(50) | varchar(80) | 영향 없음 |
+| article.source_id | NOT NULL | NULL 허용 | 지금은 항상 feed의 source_id를 넣음 |
+| article.status | CHECK new·clustered·excluded | matched·candidate 추가 | 야구한줄 classify는 candidate를 쓰지 않음 |
+| batch_run.status | varchar(20), CHECK running·success·**not_modified**·failed | **varchar(10)**, CHECK running·success·partial·failed·skipped | klb에서는 304 기록(`not_modified`, 12자)이 실패한다 (미결정) |
+
+## 4. URL 정규화 규칙 (서비스별)
+
+엔진(`newscore.urlnorm`)은 공통이고 규칙은 서비스가 넘긴다. **규칙이 바뀌면 url_hash가 바뀐다.**
+
+| 규칙 항목 | 야구한줄 | TECH_SPEC 6장 (klb 예정) |
+| --- | --- | --- |
+| tracking_params | utm_*, fbclid, gclid, dclid, msclkid, igshid, yclid, ref, ref_src, from, spm, _ga | utm_*, fbclid, gclid, ocid, cmpid, ref |
+| host_aliases | 매체별 모바일·옛 도메인 → 기준 호스트 (www 유지) | 없음 |
+| strip_host_prefixes | 없음 | www., m., amp. |
+| strip_path_suffixes | 없음 | /amp, .amp |
+
+공통 처리: https 통일, 호스트 소문자, 기본 포트·#조각 제거, 끝의 / 제거, 쿼리 정렬 (해시용 주소만. 저장용 url은 호스트를 바꾸지 않는다).
+
+## 5. 변경 시 확인
+
+1. `pytest packages/newscore` — 공통 모듈 단위 테스트 (URL 정규화 6장 사례, 파서, 적재 중복 무시)
+2. `pytest apps/yagu/batch/tests` — 야구한줄 정책·흐름
+3. `python tools/compare_collect.py` — 리팩터링 전(`before-monorepo`) 코드와 같은 피드 XML로 건수·url_hash·저장 값 비교
+4. (선택) `TEST_DATABASE_URL`을 지정하면 실제 PostgreSQL에서 중복 무시를 확인 (임시 테이블만 쓰고 롤백)
