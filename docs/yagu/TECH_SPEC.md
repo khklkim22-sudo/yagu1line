@@ -107,7 +107,7 @@ https://news.google.com/rss/search?q=when:1d+site:sports.chosun.com+야구&hl=ko
 | --- | --- | --- |
 | 프론트엔드 | Next.js (Vercel 배포) | 서버 렌더링으로 검색 노출(SEO)에 유리 |
 | DB | PostgreSQL (Supabase 등) | pg_trgm으로 제목 유사도 검색 (pgvector는 추후) |
-| 수집 배치 | Python 스크립트 + GitHub Actions 스케줄 | 10~30분 간격 RSS 수집 |
+| 수집 배치 | Python 스크립트 + GitHub Actions (실행 요청: Supabase pg_cron, 006) | 15분 간격 RSS 수집. GitHub schedule은 누락이 잦아 백업으로만 둠 |
 | 중복 묶기 | 제목 유사도(pg_trgm) + 시간창(예: 24시간) | 임계값은 실제 데이터로 튜닝 |
 | 요약·태깅 | Claude API (제목·RSS 설명문 기반) | 구단·선수·이슈 태그 부여 |
 | 분석·광고 | GA4, 구글 애드센스 | |

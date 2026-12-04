@@ -23,7 +23,8 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
 - PostgreSQL (Supabase 무료), 확장 pg_trgm. 접속은 Session pooler(IPv4) URL → `DATABASE_URL`
   (TECH_SPEC 13장의 `YAGU_DATABASE_URL`이 아니라 운영 중인 이름을 유지한다).
 - 스키마: `public` (설정 `YAGU_DB_SCHEMA`, 기본 public, 2026-12-04 확인).
-- 마이그레이션: `db/yagu/migrations/` 001~005 적용됨. 새 번호는 006부터.
+- 마이그레이션: `db/yagu/migrations/` 001~006 적용됨. 새 번호는 007부터.
+  - 006은 확장 pg_cron·pg_net과 예약 작업 `yagu-collect-dispatch` (public 테이블 변경 없음).
   - 003의 'not_modified'가 varchar(10)을 넘어 004로 고친 일이 있다 → 새 CHECK 값은 컬럼 길이부터 확인.
 - newscore 계약과 다른 컬럼은 `docs/newscore-contract.md` 참고 (0단계에서는 스키마를 바꾸지 않기로 함).
 
@@ -72,3 +73,7 @@ python -m collector run --dry-run [--feed-id N]   # DB 쓰기 없이 확인
 python -m collector run [--feed-id N]             # 실제 수집
 ```
 - 자동 수집: `.github/workflows/collect.yml` (매시 7·22·37·52분 + 수동 실행, Secret `DATABASE_URL`).
+  - 실행 요청은 Supabase pg_cron이 한다 (006). GitHub schedule은 거의 실행되지 않아 백업으로만 둔다.
+  - 토큰은 Vault `github_dispatch_token` (Fine-grained, yagu1line만, Actions: Read and write). 만료되면 수집이 멈춘다.
+  - 응답 확인: `net._http_response.status_code` — 204 정상, 401 토큰 값, 403 권한·저장소 선택, 404 경로.
+  - 토큰을 SQL Editor에 붙여 넣으면 줄바꿈이 섞일 수 있다. 넣은 뒤 길이(Fine-grained 93자)와 공백 여부를 확인한다.
