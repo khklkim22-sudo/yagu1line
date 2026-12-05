@@ -4,6 +4,8 @@
       쌓인 기사 제목에 구단 태깅을 적용해 결과만 보여 준다 (DB는 SELECT만, 읽기 전용 연결).
   python -m processor sim-report [--days N] [--samples N]
       제목 유사도(TF-IDF) 점수 분포와 구간별 표본 쌍, 묶기 결과(바로 묶기 / AI 판정 / 새 사건) 추정 (DB 읽기만).
+  python -m processor llm-check [--send]
+      Claude 연결 확인: 실제 제목 2쌍을 "같은 소식인가" 판정 요청 1번. --send가 없으면 보낼 내용만 출력 (API 호출 없음).
 """
 
 from __future__ import annotations
@@ -166,6 +168,94 @@ def tag_report(days: int | None, samples: int) -> int:
     return 0
 
 
+# llm-check 비용 표시용 참고 가격 (Claude Haiku 5.5, 프롬프트 10만 토큰 이하, 2026-11 기준, 1M 토큰당 달러)
+_HAIKU_PRICE_IN, _HAIKU_PRICE_OUT = 0.10, 0.50
+
+_CHECK_SYSTEM = (
+    "너는 KBO 야구 뉴스 편집자다. 기사 제목 두 개가 같은 소식(같은 사건·계약·발표·경기)을 다루는지 판정한다. "
+    "같은 선수가 나와도 다른 소식이면 false다. 제목에 있는 사실만 보고, 이유는 한국어 한 문장으로 쓴다."
+)
+_CHECK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "pairs": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "same": {"type": "boolean"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["id", "same", "reason"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["pairs"],
+    "additionalProperties": False,
+}
+
+
+def llm_check(send: bool) -> int:
+    from processor.similarity import TfidfModel, cosine, load_cluster_rules
+
+    rules = load_cluster_rules()
+    rows = _fetch_articles(rules.idf_days)
+    if rows is None:
+        return 1
+    model = TfidfModel(r[1] for r in rows)
+    vecs = [model.vector(r[1]) for r in rows]
+    window = timedelta(hours=rules.window_hours)
+
+    # AI 판정 구간(ai_threshold ~ assign_threshold)에서 가장 높은 쌍과 가장 낮은 쌍을 고른다
+    mid = []
+    for i in range(len(rows)):
+        for j in range(i):
+            if rows[i][2] - rows[j][2] <= window:
+                s = cosine(vecs[i], vecs[j])
+                if rules.ai_threshold <= s < rules.assign_threshold:
+                    mid.append((s, j, i))
+    if len(mid) < 2:
+        print("AI 판정 구간의 제목 쌍이 2개보다 적습니다.")
+        return 1
+    mid.sort()
+    picked = [mid[-1], mid[0]]
+    lines = []
+    for n, (s, j, i) in enumerate(picked, 1):
+        lines.append(f"{n}. A: {rows[j][1]}\n   B: {rows[i][1]}")
+    user = "아래 제목 쌍마다 같은 소식인지 판정해 줘.\n\n" + "\n".join(lines)
+
+    print(f"모델 {rules.llm_model}, effort {rules.llm_effort}, max_tokens {rules.llm_max_tokens}")
+    for n, (s, _, _) in enumerate(picked, 1):
+        print(f"  쌍 {n}: TF-IDF {s:.3f}")
+    print("\n[system]\n" + _CHECK_SYSTEM + "\n\n[user]\n" + user)
+    if not send:
+        print("\n보낼 내용만 출력했습니다 (API 호출 없음). 실제로 보내려면 --send")
+        return 0
+
+    from newscore.llm import LlmError, ask_json, make_client
+
+    try:
+        result = ask_json(make_client(), model=rules.llm_model, system=_CHECK_SYSTEM, user=user,
+                          schema=_CHECK_SCHEMA, max_tokens=rules.llm_max_tokens, effort=rules.llm_effort)
+    except LlmError as e:
+        print(f"\n응답을 쓸 수 없음: {e}")
+        return 1
+    except Exception as e:   # 인증·네트워크 등 SDK 오류
+        print(f"\n호출 실패: {type(e).__name__}: {e}")
+        return 1
+
+    print("\n■ 응답")
+    for p in result.data.get("pairs", []):
+        print(f"  쌍 {p.get('id')}: {'같은 소식' if p.get('same') else '다른 소식'} — {p.get('reason')}")
+    cost = result.tokens_in * _HAIKU_PRICE_IN / 1e6 + result.tokens_out * _HAIKU_PRICE_OUT / 1e6
+    print(f"\n토큰: 입력 {result.tokens_in} / 출력 {result.tokens_out} (생각 포함), "
+          f"참고 비용 약 ${cost:.5f}, 응답 모델 {result.model}, request_id {result.request_id}")
+    print("DB 변경 없음.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -177,7 +267,11 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("sim-report", help="제목 유사도 점수 분포·표본 쌍·묶기 결과 추정 (DB 읽기만)")
     p.add_argument("--days", type=int, help="최근 N일 발행 기사 (기본: cluster_rules.yaml의 idf_days)")
     p.add_argument("--samples", type=int, default=6, help="점수 구간마다 보여 줄 쌍 수 (기본 6, 0이면 생략)")
+    p = sub.add_parser("llm-check", help="Claude 연결 확인 (제목 2쌍 판정 1번, --send 없으면 보낼 내용만 출력)")
+    p.add_argument("--send", action="store_true", help="실제로 API를 호출한다 (소액 과금)")
     args = parser.parse_args(argv)
+    if args.command == "llm-check":
+        return llm_check(args.send)
     if args.command == "tag-report":
         return tag_report(args.days, args.samples)
     if args.command == "sim-report":

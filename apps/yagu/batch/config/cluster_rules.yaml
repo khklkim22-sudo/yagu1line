@@ -14,3 +14,9 @@ assign_threshold: 0.45  # 바로 붙이는 점수
 ai_threshold: 0.08      # AI 판정 후보가 되는 최소 점수
 max_candidates: 8       # AI 판정에 넘기는 후보 사건 수
 idf_days: 7             # IDF를 계산할 제목 기간 (최근 N일)
+
+# AI 판정·요약 호출 (newscore.llm). 모델은 12/3 사용자 결정.
+# 하루 토큰 상한은 베타 테스트 이후 정한다 (2026-12-05 사용자 결정: 베타까지는 동작 여부만 확인).
+llm_model: claude-haiku-5-5
+llm_effort: low         # 짧은 판정이라 생각을 적게. 결과가 나쁘면 5회차 검수에서 medium으로 올려 본다
+llm_max_tokens: 2048    # 생각 토큰도 이 안에서 쓴다 (잘리면 LlmError)

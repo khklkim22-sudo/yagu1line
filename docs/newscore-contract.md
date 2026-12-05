@@ -53,6 +53,22 @@ result.exit_code          # 연속 실패가 alert_fail_count 이상인 피드�
 | feed_id | **추가** | 수집 경로 |
 | feed_attrs | **추가** | `feed_extra_columns`로 읽은 서비스 전용 feed 컬럼 (야구한줄: needs_filter) |
 
+### llm (Claude API 호출, 2026-12-05 추가)
+
+DB를 읽거나 쓰지 않는다. 선택 설치 항목: `pip install -e packages/newscore[llm]` (버전 고정은 서비스 requirements.txt, 야구한줄 `anthropic==2.17.0`).
+`newscore/__init__`에서 불러오지 않으므로 수집 배치는 anthropic 없이 돈다.
+
+| 이름 | 내용 |
+| --- | --- |
+| `make_client(api_key=None, timeout=60)` | Anthropic 클라이언트. 키가 없으면 SDK가 `ANTHROPIC_API_KEY` 또는 `ant auth login` 프로필을 찾는다 |
+| `ask_json(client, *, model, system, user, schema, max_tokens, effort=None)` | 구조화 출력(JSON 스키마)으로 질문 하나 → `LlmResult(data, tokens_in, tokens_out, model, request_id)` |
+| `LlmError` | 거부(`refusal`), 잘림(`max_tokens`), text 없음, JSON 아님 |
+
+- 서비스가 넘기는 값 (기본값 없음): `model`, `max_tokens`, `effort`. 야구한줄은 `apps/yagu/batch/config/cluster_rules.yaml`.
+- 재시도는 SDK 기본값(429·5xx·연결 오류 2회). `temperature` 등 sampling 값은 보내지 않는다 (Haiku 5.5는 400).
+- 하루 토큰 상한(TECH_SPEC 8-1 `DAILY_TOKEN_LIMIT`)은 아직 없다 — 베타 테스트 이후 정한다 (2026-12-05 사용자 결정).
+  토큰 기록은 호출한 서비스가 `batchlog.finish_batch_run(tokens_in=, tokens_out=)`으로 남긴다.
+
 ## 2. 읽고 쓰는 컬럼 (코드 기준)
 
 | 테이블 | 읽기 | 쓰기 | 모듈 |

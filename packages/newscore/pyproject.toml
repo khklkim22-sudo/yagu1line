@@ -16,5 +16,9 @@ dependencies = [
     "PyYAML>=6.0",
 ]
 
+[project.optional-dependencies]
+# newscore.llm (Claude API 호출)을 쓰는 서비스만 설치한다. 수집만 하는 배치에는 필요 없다.
+llm = ["anthropic>=2.17"]
+
 [tool.setuptools]
 packages = ["newscore"]

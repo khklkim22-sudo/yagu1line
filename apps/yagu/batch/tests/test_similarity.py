@@ -72,13 +72,31 @@ def test_설정_파일을_읽는다():
     r = load_cluster_rules()
     assert 0 < r.ai_threshold < r.assign_threshold <= 1
     assert r.window_hours == 24 and r.idf_days == 7 and r.max_candidates == 8
+    assert r.llm_model == "claude-haiku-5-5"          # 12/3 사용자 결정
+    assert r.llm_effort == "low" and r.llm_max_tokens > 0
 
 
-@pytest.mark.parametrize("raw", [
-    {},
-    {"window_hours": 24, "assign_threshold": 0.3, "ai_threshold": 0.5, "max_candidates": 8, "idf_days": 7},
-    {"window_hours": 0, "assign_threshold": 0.45, "ai_threshold": 0.08, "max_candidates": 8, "idf_days": 7},
+VALID = {"window_hours": 24, "assign_threshold": 0.45, "ai_threshold": 0.08, "max_candidates": 8,
+         "idf_days": 7, "llm_model": "claude-haiku-5-5", "llm_effort": "low", "llm_max_tokens": 2048}
+
+
+def test_올바른_규칙():
+    assert compile_cluster_rules(VALID).assign_threshold == 0.45
+
+
+@pytest.mark.parametrize("change", [
+    {"assign_threshold": 0.3, "ai_threshold": 0.5},     # AI 기준이 바로 묶기보다 높음
+    {"window_hours": 0},
+    {"llm_max_tokens": 0},
+    {"llm_effort": "fast"},
 ])
-def test_잘못된_규칙은_거부(raw):
+def test_잘못된_규칙은_거부(change):
     with pytest.raises(ValueError):
+        compile_cluster_rules({**VALID, **change})
+
+
+def test_빠진_값은_거부():
+    raw = dict(VALID)
+    del raw["llm_model"]
+    with pytest.raises(ValueError, match="llm_model"):
         compile_cluster_rules(raw)

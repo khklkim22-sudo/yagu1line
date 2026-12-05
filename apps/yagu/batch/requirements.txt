@@ -4,6 +4,7 @@ requests==2.32.3          # HTTP 요청 (조건부 요청 헤더 직접 제어)
 psycopg[binary]==3.2.3    # PostgreSQL 드라이버 (psycopg 3)
 python-dotenv==1.0.1      # .env 파일 읽기
 PyYAML==6.0.2             # 필터·URL 규칙 설정 파일 읽기
+anthropic==2.17.0         # 2단계 묶기 AI 판정·요약 (Claude API 공식 SDK, newscore.llm이 사용. 2026-12-05 추가)
 
 # 테스트
 pytest==8.3.4

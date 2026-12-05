@@ -74,6 +74,9 @@ class ClusterRules:
     ai_threshold: float        # 이 점수 이상 ~ assign 미만이면 AI 판정 후보
     max_candidates: int        # AI 판정에 넘길 후보 사건 수
     idf_days: int              # IDF 계산에 쓰는 기간 (일)
+    llm_model: str             # AI 판정·요약 모델 (newscore.llm에 넘김)
+    llm_effort: str            # low / medium / high
+    llm_max_tokens: int        # 생각 + 답 토큰 상한 (한 번 호출)
 
 
 def compile_cluster_rules(raw: dict | None) -> ClusterRules:
@@ -85,13 +88,18 @@ def compile_cluster_rules(raw: dict | None) -> ClusterRules:
             ai_threshold=float(raw["ai_threshold"]),
             max_candidates=int(raw["max_candidates"]),
             idf_days=int(raw["idf_days"]),
+            llm_model=str(raw["llm_model"]),
+            llm_effort=str(raw["llm_effort"]),
+            llm_max_tokens=int(raw["llm_max_tokens"]),
         )
     except KeyError as e:
         raise ValueError(f"cluster_rules.yaml에 {e.args[0]} 값이 없습니다") from None
     if not 0 < rules.ai_threshold < rules.assign_threshold <= 1:
         raise ValueError("0 < ai_threshold < assign_threshold <= 1 이어야 합니다")
-    if rules.window_hours <= 0 or rules.max_candidates <= 0 or rules.idf_days <= 0:
-        raise ValueError("window_hours·max_candidates·idf_days는 0보다 커야 합니다")
+    if rules.window_hours <= 0 or rules.max_candidates <= 0 or rules.idf_days <= 0 or rules.llm_max_tokens <= 0:
+        raise ValueError("window_hours·max_candidates·idf_days·llm_max_tokens는 0보다 커야 합니다")
+    if rules.llm_effort not in ("low", "medium", "high", "xhigh", "max"):
+        raise ValueError(f"llm_effort 값이 잘못됐습니다: {rules.llm_effort!r}")
     return rules
 
 
