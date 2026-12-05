@@ -422,3 +422,25 @@ def test_합치기_저장도_연결이_끊기면_다시_시도():
 
     assert saver.run(merge, "묶음") == ("new1", "묶음")
     assert tries == ["first", "new1"] and first.closed and saver.reconnects == 1
+
+# --- 9회차: Claude 판정 실패가 있으면 batch_run을 failed로 닫는다 (processor/__main__.py) ---
+
+def test_judge_failure_summary_none_when_all_ok():
+    from processor.__main__ import judge_failure_summary
+    from processor.cluster import Decision
+    ds = [Decision(1, "assign", 10, 0.6, ()), Decision(2, "ai_new", -1, 0.1, ())]
+    assert judge_failure_summary(ds, []) is None
+
+
+def test_judge_failure_summary_counts_pending_and_merge_failures():
+    from processor.__main__ import judge_failure_summary
+    from processor.cluster import Decision
+    ds = [Decision(1, "assign", 10, 0.6, ()),
+          Decision(32491, "pending", None, 0.4, (), note="AuthenticationError: invalid x-api-key"),
+          Decision(3, "pending", None, 0.2, (), note="두 번째 오류")]
+    msg = judge_failure_summary(ds, ["story 5: AuthenticationError: invalid x-api-key"])
+    assert "판정 보류 2건" in msg
+    assert "article 32491: AuthenticationError" in msg     # 첫 오류만
+    assert "두 번째 오류" not in msg
+    assert "합치기 판정 실패 1건" in msg
+    assert judge_failure_summary([], ["x" * 2000]).__len__() <= 1000   # error_msg 길이 제한

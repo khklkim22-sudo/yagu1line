@@ -77,6 +77,7 @@ jobs:
       # 수집이 실패해도 이미 저장된 기사는 묶는다. 새 기사가 없으면 바로 끝나고 batch_run도 남기지 않는다.
       # --limit 150: 오래 멈췄다가 기사가 쌓여도 제한 시간 안에 끝나게 (150건 × 약 2초 ≈ 5분). 남은 기사는 다음 실행에서.
       # Claude 판정이 실패한 기사는 '보류'로 남아 다음 실행에서 다시 판정한다.
+      # 보류·합치기 판정 실패가 있으면 batch_run을 failed로 닫고(error_msg에 건수·첫 오류) 이 단계는 빨간색으로 끝난다.
       # 비밀값: DATABASE_URL, ANTHROPIC_API_KEY (Actions 전용 키 권장). 수동 실행의 dry_run이면 DB 쓰기·Claude 호출 없음.
       - name: 묶기 실행
         if: ${{ !cancelled() }}

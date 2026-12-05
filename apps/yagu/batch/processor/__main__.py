@@ -368,6 +368,23 @@ def _finish_failed(saver: Saver, schema: str, run_id: int, saved: int, error: Ex
                   "SQL Editor에서 직접 닫아 주세요.")
 
 
+def judge_failure_summary(decisions, merge_failed: list[str]) -> str | None:
+    """Claude 판정 실패(보류·합치기 실패)가 있으면 batch_run.error_msg에 적을 요약, 없으면 None.
+
+    9회차: Actions에서 키 문제로 판정이 전부 실패했는데 batch_run이 success(저장 0, 토큰 0)로 남아
+    원인을 로그에서만 볼 수 있었다. 실패가 있으면 failed로 닫고 건수와 첫 오류를 남긴다.
+    """
+    pending = [d for d in decisions if d.action == "pending"]
+    if not pending and not merge_failed:
+        return None
+    parts = []
+    if pending:
+        parts.append(f"판정 보류 {len(pending)}건 (첫 오류 article {pending[0].article_id}: {pending[0].note})")
+    if merge_failed:
+        parts.append(f"합치기 판정 실패 {len(merge_failed)}건 (첫 오류 {merge_failed[0]})")
+    return "; ".join(parts)[:1000]
+
+
 def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int,
                     replay: tuple[str, str] | None = None) -> int:
     """replay=(시작일, 종료일) KST: 그 기간 기사를 상태와 상관없이 기존 사건 없이 처음부터 다시 묶어 본다 (dry-run 전용)."""
@@ -500,8 +517,11 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
                                clusterer.tokens_in + (merger.tokens_in if merger else 0),
                                clusterer.tokens_out + (merger.tokens_out if merger else 0))
             raise
+        # 판정 실패가 있으면 저장한 결과는 그대로 두고 batch_run만 failed로 닫는다 (보류 기사는 다음 실행에서 다시 판정)
+        failure = judge_failure_summary(decisions, merger.failed)
         if run_id is not None:
-            batchlog.finish_batch_run(saver.conn, schema, run_id, "success", item_count=saved,
+            batchlog.finish_batch_run(saver.conn, schema, run_id, "failed" if failure else "success",
+                                      item_count=saved, error_msg=failure,
                                       tokens_in=clusterer.tokens_in + merger.tokens_in,
                                       tokens_out=clusterer.tokens_out + merger.tokens_out)
             saver.conn.commit()
@@ -576,6 +596,10 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
                 print(f"  ({d.score:.2f}) {titles[d.article_id]}\n        {where}")
     if dry_run:
         print("\nDB 변경 없음 (dry-run).")
+    if failure:
+        # 종료 코드 1 → Actions의 '묶기 실행' 단계가 빨간색으로 보인다 (수집 결과에는 영향 없음)
+        print(f"\nClaude 판정 실패가 있어 실패로 끝냅니다: {failure}")
+        return 1
     return 0
 
 
