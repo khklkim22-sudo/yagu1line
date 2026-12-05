@@ -140,3 +140,74 @@ def test_판정기_번호_변환(text, expected):
 def test_판정기_범위_밖은_오류(text):
     with pytest.raises(LlmError):
         make_llm_judge(fake_client(text), RULES)("t", [["a"], ["b"]])
+
+
+# --- 5회차: 저장 중 연결 끊김 대비, 판정 시간 재기 (processor/__main__.py) ---
+
+import psycopg
+
+from processor.__main__ import Saver, TimedJudge
+
+
+class FakeConn:
+    def __init__(self, name):
+        self.name = name
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+def make_saver(fail_times):
+    """처음 fail_times번은 연결 끊김 오류를 내는 저장 함수로 Saver를 만든다."""
+    calls = []
+    new_conns = []
+
+    def save(conn, *args):
+        calls.append(conn.name)
+        if len(calls) <= fail_times:
+            raise psycopg.OperationalError("server closed the connection unexpectedly")
+        return True
+
+    def connect():
+        c = FakeConn(f"new{len(new_conns) + 1}")
+        new_conns.append(c)
+        return c
+
+    first = FakeConn("first")
+    return Saver(connect, first, save, clock=lambda: 0.0), calls, first
+
+
+def test_연결이_끊기면_새로_연결해_한번_다시_저장():
+    saver, calls, first = make_saver(fail_times=1)
+    assert saver.save("판정") is True
+    assert calls == ["first", "new1"]
+    assert first.closed and saver.conn.name == "new1" and saver.reconnects == 1
+
+
+def test_다시_저장도_실패하면_오류를_올린다():
+    saver, calls, _ = make_saver(fail_times=2)
+    with pytest.raises(psycopg.OperationalError):
+        saver.save("판정")
+    assert calls == ["first", "new1"]
+
+
+def test_연결이_멀쩡하면_다시_연결하지_않는다():
+    saver, calls, _ = make_saver(fail_times=0)
+    assert saver.save("판정") and saver.save("판정")
+    assert calls == ["first", "first"] and saver.reconnects == 0
+
+
+def test_판정_시간을_잰다_실패한_호출도():
+    ticks = iter([0.0, 2.0, 10.0, 16.0])
+
+    def judge(title, cands):
+        if title == "실패":
+            raise LlmError("x")
+        return None, 1, 1
+
+    tj = TimedJudge(judge, clock=lambda: next(ticks))
+    assert tj("성공", []) == (None, 1, 1)
+    with pytest.raises(LlmError):
+        tj("실패", [])
+    assert tj.calls == 2 and tj.seconds == 8.0 and tj.max_seconds == 6.0 and tj.avg_seconds == 4.0

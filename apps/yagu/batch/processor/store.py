@@ -105,3 +105,39 @@ def save_decision(conn, schema: str, d: Decision, story: Story, published_at: da
     if new_id is not None:
         key_to_id[story.key] = new_id
     return True
+
+
+def load_story_articles(conn, schema: str, min_count: int, limit: int,
+                        story_ids: list[int] | None = None) -> list[tuple]:
+    """검수용 (cluster-report): 사건과 소속 기사 제목. 기사 수 많은 사건부터 limit개.
+
+    story_ids를 주면 그 사건만 (min_count·limit 무시).
+    돌려주는 행: (story_id, article_count, headline, 구단 코드들, article_id, published_at, 매체, 제목)
+    """
+    t = {name: table(schema, name) for name in ("story", "story_team", "team", "article", "source")}
+    if story_ids:
+        where, params = sql.SQL("s.story_id = any(%(ids)s)"), {"ids": story_ids}
+        limit_sql = sql.SQL("")
+    else:
+        where, params = sql.SQL("s.article_count >= %(min)s"), {"min": min_count, "limit": limit}
+        limit_sql = sql.SQL("limit %(limit)s")
+    return conn.execute(
+        sql.SQL("""
+            with picked as (
+                select s.story_id, s.article_count, s.headline from {story} s
+                 where {where}
+                 order by s.article_count desc, s.story_id
+                 {limit}
+            )
+            select p.story_id, p.article_count, p.headline,
+                   (select string_agg(tm.code, ',' order by tm.code)
+                      from {story_team} st join {team} tm using (team_id)
+                     where st.story_id = p.story_id),
+                   a.article_id, a.published_at, src.name, a.title
+              from picked p
+              join {article} a on a.story_id = p.story_id
+              join {source} src on src.source_id = a.source_id
+             order by p.article_count desc, p.story_id, a.published_at, a.article_id
+        """).format(where=where, limit=limit_sql, **t),
+        params,
+    ).fetchall()

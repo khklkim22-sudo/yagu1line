@@ -9,6 +9,10 @@
   python -m processor cluster [--dry-run] [--ai] [--limit N] [--samples N]
       묶이지 않은 기사(status new)를 사건(story)으로 묶는다. --dry-run은 DB 읽기만 하고 결과를 출력한다.
       dry-run에서 --ai를 주면 애매한 기사는 Claude에 실제로 묻는다 (소액 과금). 실제 실행은 항상 Claude 판정을 쓴다.
+      10건마다 진행(경과 시간, Claude 호출 수·시간, 저장 시간, 재연결, 보류)을 출력한다.
+      저장 중 DB 연결이 끊기면 새로 연결해 한 번 다시 저장하고, 실패로 끝나면 batch_run을 failed로 닫는다 (5회차).
+  python -m processor cluster-report [--min N] [--limit N] [--story ID ...]
+      묶인 사건과 소속 기사 제목 (검수용, DB 읽기만).
 """
 
 from __future__ import annotations
@@ -262,6 +266,98 @@ def llm_check(send: bool) -> int:
 _ACTION_KO = {"assign": "바로 묶기", "ai_assign": "AI → 기존 사건", "ai_new": "AI → 새 사건",
               "new": "새 사건", "ai_needed": "AI 판정 필요(임시 새 사건)", "pending": "보류(판정 실패)"}
 
+PROGRESS_EVERY = 10          # cluster 진행 출력 간격 (기사 수)
+
+
+class TimedJudge:
+    """판정기를 감싸 호출 수·걸린 시간을 잰다 (5회차: 기사당 39초 원인 확인용). 실패한 호출도 센다."""
+
+    def __init__(self, judge, clock=None):
+        import time
+
+        self.judge = judge
+        self.clock = clock or time.monotonic
+        self.calls = 0
+        self.seconds = 0.0
+        self.max_seconds = 0.0
+
+    def __call__(self, title, candidates):
+        start = self.clock()
+        try:
+            return self.judge(title, candidates)
+        finally:
+            took = self.clock() - start
+            self.calls += 1
+            self.seconds += took
+            self.max_seconds = max(self.max_seconds, took)
+
+    @property
+    def avg_seconds(self) -> float:
+        return self.seconds / self.calls if self.calls else 0.0
+
+
+class Saver:
+    """묶기 저장. 저장 중 DB 연결이 끊기면(OperationalError) 새로 연결해 그 기사를 한 번 다시 저장한다.
+
+    12/5 첫 실행(batch_run 407)이 3시간 만에 'server closed the connection unexpectedly'로 멈춘 뒤 추가.
+    다시 저장할 때 이미 커밋돼 있었으면 save_decision이 '이미 묶임'(False)으로 건너뛴다.
+    """
+
+    def __init__(self, connect, conn, save, clock=None):
+        import time
+
+        self.connect = connect       # 인자 없이 새 연결을 돌려주는 함수
+        self.conn = conn
+        self._save = save            # (conn, *args) → bool  (store.save_decision에 schema 등을 묶은 것)
+        self.clock = clock or time.monotonic
+        self.reconnects = 0
+        self.seconds = 0.0
+
+    def save(self, *args) -> bool:
+        import psycopg
+
+        start = self.clock()
+        try:
+            try:
+                return self._save(self.conn, *args)
+            except psycopg.OperationalError:
+                self.reconnect()
+                return self._save(self.conn, *args)
+        finally:
+            self.seconds += self.clock() - start
+
+    def reconnect(self) -> None:
+        try:
+            self.conn.close()
+        except Exception:
+            pass
+        self.conn = self.connect()
+        self.reconnects += 1
+
+
+def _finish_failed(saver: Saver, schema: str, run_id: int, saved: int, error: Exception, clusterer) -> None:
+    """batch_run을 failed로 닫는다. 연결이 죽어 있으면 새 연결로 한 번 더 (407처럼 running으로 남지 않게)."""
+    import psycopg
+
+    from newscore import batchlog
+
+    def write(conn):
+        conn.rollback()
+        batchlog.finish_batch_run(conn, schema, run_id, "failed", item_count=saved,
+                                  error_msg=f"{type(error).__name__}: {error}"[:1000],
+                                  tokens_in=clusterer.tokens_in, tokens_out=clusterer.tokens_out)
+        conn.commit()
+
+    try:
+        write(saver.conn)
+    except psycopg.OperationalError:
+        try:
+            saver.reconnect()
+            write(saver.conn)
+        except Exception as e2:
+            print(f"batch_run {run_id}을 failed로 기록하지 못했습니다 ({type(e2).__name__}: {e2}). "
+                  "SQL Editor에서 직접 닫아 주세요.")
+
 
 def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int) -> int:
     from datetime import datetime as _dt
@@ -281,9 +377,20 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
         return 1
     schema = settings.db_schema
     use_ai = use_ai or not dry_run
-    with ns_store.connect(settings.database_url, application_name="yagu-cluster") as conn:
+
+    def connect():
+        c = ns_store.connect(settings.database_url, application_name="yagu-cluster")
         if dry_run:
-            conn.read_only = True
+            c.read_only = True
+        return c
+
+    if use_ai:
+        # SDK가 요청 한도(429)·서버 오류로 자동 재시도하면 "Retrying request ..." 줄이 보이게 한다 (느린 원인 확인용)
+        import logging
+        logging.basicConfig(format="  [%(name)s] %(message)s")
+        logging.getLogger("anthropic").setLevel(logging.INFO)
+
+    with connect() as conn:
         team_ids = store.load_team_ids(conn, schema)
         if not dry_run and OVERSEAS not in team_ids:
             print("team에 OVERSEAS(해외야구) 행이 없습니다. db/yagu/migrations/009를 먼저 적용하세요.")
@@ -303,9 +410,10 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
         judge = None
         if use_ai:
             from newscore.llm import make_client
-            judge = make_llm_judge(make_client(), rules)
+            judge = TimedJudge(make_llm_judge(make_client(), rules))
         clusterer = Clusterer(rules, model, stories, judge=judge)
 
+        saver = Saver(connect, conn, lambda c, *a: store.save_decision(c, schema, *a))
         run_id = None
         if not dry_run:
             run_id = batchlog.start_batch_run(conn, schema, "cluster")
@@ -313,29 +421,42 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
         decisions, saved, skipped = [], 0, 0
         key_to_id: dict[int, int] = {}
         by_key = {s.key: s for s in stories}
+        import time
+        started = time.monotonic()
+
+        def progress(done: int) -> None:
+            pending = sum(1 for d in decisions if d.action == "pending")
+            line = f"  … {done}/{len(articles)}건, {time.monotonic() - started:.0f}초"
+            if judge is not None:
+                line += (f", Claude {judge.calls}회 합 {judge.seconds:.0f}초"
+                         f"(평균 {judge.avg_seconds:.1f}·최대 {judge.max_seconds:.1f})")
+            if not dry_run:
+                line += f", 저장 합 {saver.seconds:.0f}초, 재연결 {saver.reconnects}회"
+            print(line + f", 보류 {pending}", flush=True)
+
         try:
-            for article_id, title, published_at in articles:
+            for done, (article_id, title, published_at) in enumerate(articles, 1):
                 d = clusterer.process(article_id, title, published_at)
                 decisions.append(d)
                 if d.story_key is not None and d.story_key not in by_key:
                     by_key[d.story_key] = next(s for s in clusterer.stories if s.key == d.story_key)
                 if not dry_run and d.clustered:
-                    if store.save_decision(conn, schema, d, by_key[d.story_key], published_at, team_ids, key_to_id):
+                    if saver.save(d, by_key[d.story_key], published_at, team_ids, key_to_id):
                         saved += 1
                     else:
                         skipped += 1
+                if done % PROGRESS_EVERY == 0 or done == len(articles):
+                    progress(done)
         except Exception as e:
             if run_id is not None:
-                conn.rollback()
-                batchlog.finish_batch_run(conn, schema, run_id, "failed", item_count=saved,
-                                          error_msg=f"{type(e).__name__}: {e}"[:1000],
-                                          tokens_in=clusterer.tokens_in, tokens_out=clusterer.tokens_out)
-                conn.commit()
+                _finish_failed(saver, schema, run_id, saved, e, clusterer)
             raise
         if run_id is not None:
-            batchlog.finish_batch_run(conn, schema, run_id, "success", item_count=saved,
+            batchlog.finish_batch_run(saver.conn, schema, run_id, "success", item_count=saved,
                                       tokens_in=clusterer.tokens_in, tokens_out=clusterer.tokens_out)
-            conn.commit()
+            saver.conn.commit()
+        if saver.conn is not conn:
+            saver.conn.close()
 
     # --- 결과 출력 ---
     counts = Counter(d.action for d in decisions)
@@ -379,6 +500,33 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
     return 0
 
 
+def cluster_report(min_count: int, limit: int, story_ids: list[int] | None) -> int:
+    """묶인 사건의 소속 기사 제목을 보여 준다 (5회차 검수용, DB 읽기만)."""
+    from newscore import store as ns_store
+
+    from collector.settings import get_settings
+    from processor import store
+
+    settings = get_settings()
+    if not settings.database_url:
+        print("DATABASE_URL이 없습니다. 저장소 최상위 .env를 확인하세요.")
+        return 1
+    with ns_store.connect(settings.database_url, application_name="yagu-processor-report") as conn:
+        conn.read_only = True
+        rows = store.load_story_articles(conn, settings.db_schema, min_count, limit, story_ids)
+    if not rows:
+        print("조건에 맞는 사건이 없습니다.")
+        return 0
+    current = None
+    for sid, count, headline, teams, article_id, published_at, source, title in rows:
+        if sid != current:
+            current = sid
+            print(f"\n■ 사건 {sid} · 기사 {count}건 · 구단 {teams or '-'}\n  대표: {headline}")
+        print(f"  {published_at.astimezone(KST):%m-%d %H:%M} {source:<6} {title}  (#{article_id})")
+    print(f"\n사건 {len({r[0] for r in rows})}개. DB 변경 없음 (읽기 전용).")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -397,7 +545,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ai", action="store_true", help="dry-run에서도 애매한 기사를 Claude에 묻는다 (소액 과금)")
     p.add_argument("--limit", type=int, help="이번에 처리할 기사 수 (발행 순, 기본: 전부)")
     p.add_argument("--samples", type=int, default=10, help="보여 줄 사건·판정 표본 수 (기본 10, 0이면 생략)")
+    p = sub.add_parser("cluster-report", help="묶인 사건의 소속 기사 제목 (검수용, DB 읽기만)")
+    p.add_argument("--min", type=int, default=5, help="기사 수가 이 이상인 사건만 (기본 5)")
+    p.add_argument("--limit", type=int, default=10, help="보여 줄 사건 수, 기사 많은 순 (기본 10)")
+    p.add_argument("--story", type=int, nargs="+", help="이 사건 번호만 (--min·--limit 무시)")
     args = parser.parse_args(argv)
+    if args.command == "cluster-report":
+        return cluster_report(args.min, args.limit, args.story)
     if args.command == "cluster":
         return cluster_command(args.dry_run, args.ai, args.limit, args.samples)
     if args.command == "llm-check":
