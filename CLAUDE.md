@@ -48,7 +48,7 @@ docs/                공통 문서 (newscore-contract.md)
 docs/yagu/           야구한줄 기획·설계 문서
 docs/klb/            코리안리거 브리핑 기획·설계 문서
 tools/               일회성·점검 스크립트 (compare_collect.py, klb_inspect_feeds.py, klb_stage1_report.sql·.py — .py는 SQL 블록을 읽기 전용으로 실행, yagu_cluster_reset.sql — 사용자가 한 번 실행)
-.github/workflows/   collect.yml (야구한줄 수집), klb-collect.yml (코리안리거 수집) — 둘 다 pg_cron이 실행 요청
+.github/workflows/   collect.yml (야구한줄 수집 + 사건 묶기), klb-collect.yml (코리안리거 수집) — 둘 다 pg_cron이 실행 요청
 ```
 
 ## 반드시 지킬 것

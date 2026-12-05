@@ -45,10 +45,12 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
     기사 598건(11/22~12/5) → 사건 311개 중 11개 합쳐져 draft 300개(1건 184 / 2~3건 86 / 4~9건 26 / 10건+ 4), merged 11.
     Claude 묶기 414회 + 합치기 273회, 토큰 입력 899,662 / 출력 132,119, 23분 28초, 재연결·보류·건너뜀 0.
     큰 사건: 구자욱 SSG 이적 42건(반응·해설 포함), 노시환 잔류 16건, [포토] 한일 레전드 경기 12건, MLB 직장폐쇄 11건.
-  - 다음: 검수 이어서(`cluster-report`) → 9회차 요약(한 줄) 또는 Actions 자동 묶기 — 순서는 사용자와 정한다
+  - 9회차 자동 묶기 (12/5 승인): `collect.yml`에 수집 다음 단계 '묶기 실행'(`cluster --limit 150`, `if: !cancelled()`), 제한 시간 5 → 15분.
+    Secret `ANTHROPIC_API_KEY`(Actions 전용 키 권장). 새 기사가 없으면 batch_run 없이 바로 끝난다.
+  - 다음: 자동 묶기 첫 주 batch_run(job_name='cluster')으로 실행 시간·보류 확인 → 한 줄 요약(10회차)
   - 유료 API 호출은 사용자 확인 후에만 한다 (`llm-check`도 `--send`를 줄 때만 호출).
   - **베타까지는 동작 여부만 확인하고 토큰 상한은 만들지 않는다** (2026-12-05 사용자 결정, 베타 테스트 이후 검토).
-  - 인증: 로컬은 `ant auth login`(권장) 또는 `.env`의 `ANTHROPIC_API_KEY`. Actions는 8회차에 Secret `ANTHROPIC_API_KEY`.
+  - 인증: 로컬은 `ant auth login`(권장) 또는 `.env`의 `ANTHROPIC_API_KEY`. Actions는 Secret `ANTHROPIC_API_KEY` (9회차 자동 묶기).
 - **제외**: 웹 화면(Next.js, 예정 위치 `apps/yagu/web/`) — 요청이 없으면 만들지 않는다.
 - 개발 일정(TECH_SPEC 로드맵 기간)은 유지한다. 저작권 확인은 병행하며 베타 공개 전 조건으로만 둔다.
 
@@ -130,6 +132,7 @@ python -m processor cluster-report [--min N] [--limit N] [--story ID ...]  # 묶
 python -m processor cluster --dry-run [--ai] --replay 2026-12-01 2026-12-03   # 그 기간을 처음부터 다시 묶어 보기 (규칙 비교, DB 읽기만, 합치기 포함)
 ```
 - 자동 수집: `.github/workflows/collect.yml` (매시 7·22·37·52분 + 수동 실행, Secret `DATABASE_URL`).
+  수집 다음 단계로 사건 묶기·합치기를 한다 (9회차, Secret `ANTHROPIC_API_KEY`, 한 번에 최대 150건, 제한 시간 15분).
   - 실행 요청은 Supabase pg_cron이 한다 (006). GitHub schedule은 거의 실행되지 않아 백업으로만 둔다.
   - 토큰은 Vault `github_dispatch_token` (Fine-grained, yagu1line만, Actions: Read and write). 만료되면 수집이 멈춘다.
   - 응답 확인: `net._http_response.status_code` — 204 정상, 401 토큰 값, 403 권한·저장소 선택, 404 경로.

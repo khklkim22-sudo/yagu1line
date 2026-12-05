@@ -127,7 +127,7 @@ https://news.google.com/rss/search?q=when:1d+site:sports.chosun.com+야구&hl=ko
 | 프론트엔드 | Next.js (Vercel 배포) | 서버 렌더링으로 검색 노출(SEO)에 유리 |
 | DB | PostgreSQL (Supabase 등) | 확장 pg_trgm은 설치돼 있으나 묶기에는 쓰지 않음 (원칙 1) |
 | 수집 배치 | Python 스크립트 + GitHub Actions (실행 요청: Supabase pg_cron, 006) | 15분 간격 RSS 수집. GitHub schedule은 누락이 잦아 백업으로만 둠 |
-| 중복 묶기 | 제목 글자 2-gram TF-IDF + 시간창(24시간) + 애매할 때 Claude Haiku 판정 | 임계값은 `config/cluster_rules.yaml`, `sim-report`로 튜닝 |
+| 중복 묶기 | 제목 글자 2-gram TF-IDF + 시간창(24시간) + 애매할 때 Claude Haiku 판정, 묶기 뒤 사건 합치기 | 임계값은 `config/cluster_rules.yaml`. 수집 실행(`collect.yml`)의 다음 단계로 15분마다 자동 실행 (2026-12-05 9회차, 한 번에 최대 150건). Actions 시간은 회당 약 10~30초 증가 추정, 공개 저장소라 제한 없음 |
 | 요약·태깅 | Claude API (제목·RSS 설명문 기반) | 구단·선수·이슈 태그 부여 |
 | 분석·광고 | GA4, 구글 애드센스 | |
 
