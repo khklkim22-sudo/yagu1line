@@ -59,21 +59,28 @@ def load_idf_titles(conn, schema: str, days: int) -> list[tuple[int, str]]:
 
 
 def load_window_stories(conn, schema: str, since: datetime) -> list[Story]:
-    """last_at이 since 이후인 기존 사건과 소속 기사 제목 (벡터는 부르는 쪽이 채운다)."""
+    """last_at이 since 이후인 기존 사건과 소속 기사 제목·구단 코드 (벡터는 부르는 쪽이 채운다).
+
+    구단 코드는 사건 합치기 후보 조건(구단 공유)에 쓴다 (7회차).
+    """
     rows = conn.execute(
         sql.SQL("""
-            select s.story_id, s.headline, s.rep_article_id, s.first_at, s.last_at, a.title
+            select s.story_id, s.headline, s.rep_article_id, s.first_at, s.last_at, a.title,
+                   (select array_agg(tm.code) from {story_team} st join {team} tm using (team_id)
+                     where st.story_id = s.story_id)
               from {story} s join {article} a on a.story_id = s.story_id
              where s.last_at >= %s
              order by s.story_id, a.published_at, a.article_id
-        """).format(story=table(schema, "story"), article=table(schema, "article")),
+        """).format(story=table(schema, "story"), article=table(schema, "article"),
+                    story_team=table(schema, "story_team"), team=table(schema, "team")),
         (since,),
     ).fetchall()
     stories: dict[int, Story] = {}
-    for sid, headline, rep, first_at, last_at, title in rows:
+    for sid, headline, rep, first_at, last_at, title, teams in rows:
         s = stories.get(sid)
         if s is None:
-            s = stories[sid] = Story(key=sid, headline=headline, rep_article_id=rep, first_at=first_at, last_at=last_at)
+            s = stories[sid] = Story(key=sid, headline=headline, rep_article_id=rep, first_at=first_at, last_at=last_at,
+                                     teams=set(teams or ()))
         s.titles.append(title)
     return list(stories.values())
 

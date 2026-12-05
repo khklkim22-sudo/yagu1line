@@ -27,8 +27,15 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
     비교 도구 `cluster --dry-run [--ai] --replay 시작일 종료일` (기간 기사를 상태와 상관없이 처음부터, DB 읽기만).
     replay --ai 12/1~12/3(286건, Claude 212회, 6분): 사슬로 커지던 사건은 갈라짐(구자욱 전망↔확정, 김도영 시상식별, 직장폐쇄).
     대신 **같은 소식이 여러 사건으로 쪼개짐** (구자욱 SSG 이적 4개, 노시환 잔류 3개). 같은 행사 다른 선수 사진은 바로 묶기로 여전히 한 사건.
-  - 다음: 7회차 사건 합치기(묶기 뒤 같은 구단·선수의 최근 사건끼리 대표 제목을 Claude에 물어 합침) →
-    8회차 이미 묶인 320건 되돌리기(사용자가 SQL Editor에서 실행할 tools/ SQL) → 새 규칙으로 다시 묶기 → 남은 기사 실행
+  - 7회차 사건 합치기 (12/5 승인, dry-run에서만): `cluster.py` Merger — 첫 기사 36시간 안 + (구단 공유 또는 전체 제목 점수 ≥ 0.08,
+    `merge_threshold`), 최대 8개(`merge_max_candidates`)를 Claude에 "같은 소식 모두" 질문, 기사 많은 사건(같으면 먼저 생긴 사건)으로 합침.
+    `load_window_stories`가 구단 코드도 읽는다. 실제 실행은 합치기를 건너뛴다고 출력.
+    replay --ai 결과 **실패** (12/5): 합친 9묶음 중 1개가 146건(구자욱 이적+노시환+김도영 시상식들+KT 소프 등 54개 사건).
+    원인: A=B·B=C → 한 묶음(전이)이라 잘못된 판정 하나가 큰 묶음을 이어 붙임, Claude도 관대(서로 다른 선수 결혼 3건을 같은 소식으로).
+    잘된 것: 직장폐쇄+오타니 재활, 키움 고종욱, 밀러 연장.
+  - 다음: 7회차 보완 — 쌍별 판정 출력, 전이 금지(직접 고른 후보만 흡수, 흡수된 사건은 흡수·피흡수 불가), 후보 조건 강화(구단 공유 제외 검토),
+    필요하면 질문 다듬기·effort medium 비교 → 결과가 좋으면 8회차 합치기 DB 반영 — migrations/010(story.status 'merged' + merged_into, 12/5 승인) → 이미 묶인 320건 되돌리기
+    (사용자가 SQL Editor에서 실행할 tools/ SQL) → 새 규칙으로 다시 묶기 → 남은 기사 실행
   - 유료 API 호출은 사용자 확인 후에만 한다 (`llm-check`도 `--send`를 줄 때만 호출).
   - **베타까지는 동작 여부만 확인하고 토큰 상한은 만들지 않는다** (2026-12-05 사용자 결정, 베타 테스트 이후 검토).
   - 인증: 로컬은 `ant auth login`(권장) 또는 `.env`의 `ANTHROPIC_API_KEY`. Actions는 8회차에 Secret `ANTHROPIC_API_KEY`.
@@ -109,7 +116,7 @@ python -m processor llm-check [--send]            # Claude 연결 확인 (--send
 python -m processor cluster --dry-run [--ai] [--limit N]   # 묶기 결과만 출력 (DB 읽기만, --ai면 Claude 판정 호출)
 python -m processor cluster [--limit N]           # 실제 묶기 (운영 DB 쓰기 + Claude 판정, 사용자 확인 후)
 python -m processor cluster-report [--min N] [--limit N] [--story ID ...]  # 묶인 사건의 기사 제목 (검수용, DB 읽기만)
-python -m processor cluster --dry-run [--ai] --replay 2026-12-01 2026-12-03   # 그 기간을 처음부터 다시 묶어 보기 (규칙 비교, DB 읽기만)
+python -m processor cluster --dry-run [--ai] --replay 2026-12-01 2026-12-03   # 그 기간을 처음부터 다시 묶어 보기 (규칙 비교, DB 읽기만, 합치기 포함)
 ```
 - 자동 수집: `.github/workflows/collect.yml` (매시 7·22·37·52분 + 수동 실행, Secret `DATABASE_URL`).
   - 실행 요청은 Supabase pg_cron이 한다 (006). GitHub schedule은 거의 실행되지 않아 백업으로만 둔다.

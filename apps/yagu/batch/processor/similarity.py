@@ -75,6 +75,8 @@ class ClusterRules:
     assign_threshold: float    # 이 점수 이상이면 바로 그 사건에 붙인다
     ai_threshold: float        # 이 점수 이상 ~ assign 미만이면 AI 판정 후보
     max_candidates: int        # AI 판정에 넘길 후보 사건 수
+    merge_threshold: float     # 사건 합치기 후보: 전체 제목 간 최고 점수가 이 이상 (또는 구단 공유, 7회차)
+    merge_max_candidates: int  # 사건 합치기 판정에 넘길 후보 사건 수
     idf_days: int              # IDF 계산에 쓰는 기간 (일)
     llm_model: str             # AI 판정·요약 모델 (newscore.llm에 넘김)
     llm_effort: str            # low / medium / high
@@ -91,6 +93,8 @@ def compile_cluster_rules(raw: dict | None) -> ClusterRules:
             assign_threshold=float(raw["assign_threshold"]),
             ai_threshold=float(raw["ai_threshold"]),
             max_candidates=int(raw["max_candidates"]),
+            merge_threshold=float(raw["merge_threshold"]),
+            merge_max_candidates=int(raw["merge_max_candidates"]),
             idf_days=int(raw["idf_days"]),
             llm_model=str(raw["llm_model"]),
             llm_effort=str(raw["llm_effort"]),
@@ -104,6 +108,8 @@ def compile_cluster_rules(raw: dict | None) -> ClusterRules:
         raise ValueError("window_hours·max_candidates·idf_days·llm_max_tokens는 0보다 커야 합니다")
     if rules.anchor_titles <= 0 or rules.max_story_hours < rules.window_hours:
         raise ValueError("anchor_titles는 0보다 크고, max_story_hours는 window_hours 이상이어야 합니다")
+    if not 0 < rules.merge_threshold <= 1 or rules.merge_max_candidates <= 0:
+        raise ValueError("0 < merge_threshold <= 1, merge_max_candidates > 0 이어야 합니다")
     if rules.llm_effort not in ("low", "medium", "high", "xhigh", "max"):
         raise ValueError(f"llm_effort 값이 잘못됐습니다: {rules.llm_effort!r}")
     return rules

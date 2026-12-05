@@ -11,7 +11,7 @@ from processor.cluster import (OVERSEAS, Clusterer, JudgeCandidate, Story, artic
 from processor.similarity import TfidfModel, compile_cluster_rules
 
 RULES = compile_cluster_rules({
-    "window_hours": 24, "max_story_hours": 36, "anchor_titles": 3, "assign_threshold": 0.45, "ai_threshold": 0.08, "max_candidates": 8,
+    "window_hours": 24, "max_story_hours": 36, "anchor_titles": 3, "merge_threshold": 0.08, "merge_max_candidates": 8, "assign_threshold": 0.45, "ai_threshold": 0.08, "max_candidates": 8,
     "idf_days": 7, "llm_model": "claude-haiku-5-5", "llm_effort": "low", "llm_max_tokens": 2048,
 })
 T0 = datetime(2026, 12, 5, 0, 0, tzinfo=timezone.utc)
@@ -250,3 +250,97 @@ def test_다시_묶기_시험은_dry_run에서만():
     from processor.__main__ import main
     with pytest.raises(SystemExit):
         main(["cluster", "--replay", "2026-12-01", "2026-12-03"])
+
+
+# --- 7회차: 사건 합치기 (메모리 안에서만) ---
+
+from processor.cluster import MergeGroup, Merger, apply_merges, make_llm_merge_judge, merge_prompt
+
+
+def story(key, titles, first_at=T0, teams=()):
+    return Story(key=key, headline=titles[0], rep_article_id=key, first_at=first_at, last_at=first_at,
+                 titles=list(titles), vectors=[MODEL.vector(x) for x in titles], article_ids=[key],
+                 teams=set(teams))
+
+
+class FakeMergeJudge:
+    """기준 사건 대표 제목 → 같은 소식으로 고를 후보 대표 제목들."""
+
+    def __init__(self, same):
+        self.same, self.calls = same, []
+
+    def __call__(self, base, cands):
+        self.calls.append((base.headline, [c.headline for c in cands]))
+        want = self.same.get(base.headline, set())
+        return [i for i, c in enumerate(cands) if c.headline in want], 30, 5
+
+
+def test_합치기_후보는_구단_공유_또는_점수():
+    a = story(1, [TITLES[0]], teams={"SSG"})
+    b = story(2, [TITLES[4]], teams={"SSG"})            # 제목 점수는 낮지만 구단 공유
+    c = story(3, [TITLES[1]])                          # 구단 없음, 점수 높음
+    d = story(4, [TITLES[5]], teams={"HANWHA"})        # 둘 다 아님
+    keys = [o.key for _, o in Merger(RULES).candidates(a, [a, b, c, d])]
+    assert set(keys) == {2, 3} and keys[0] == 3        # 점수 높은 순
+
+
+def test_합치기_후보는_첫_기사_36시간_안():
+    a = story(1, [TITLES[0]])
+    far = story(2, [TITLES[1]], first_at=T0 + timedelta(hours=37))
+    near = story(3, [TITLES[2]], first_at=T0 + timedelta(hours=35))
+    assert [o.key for _, o in Merger(RULES).candidates(a, [a, far, near])] == [3]
+
+
+def test_같은_소식은_한_묶음으로_기사_많은_사건에():
+    """A=B, B=C이면 A·B·C가 한 묶음. 남는 사건 = 기사 많은 쪽 (같으면 먼저 생긴 쪽)."""
+    a = story(1, [TITLES[0]])
+    b = story(2, [TITLES[1], TITLES[2]], first_at=T0 + timedelta(hours=1))
+    c = story(3, [TITLES[2]], first_at=T0 + timedelta(hours=2))
+    judge = FakeMergeJudge({TITLES[0]: {TITLES[1]}, TITLES[1]: {TITLES[2]}})
+    m = Merger(RULES, judge=judge)
+    groups = m.plan([a, b, c], {1, 2, 3})
+    assert groups == [MergeGroup(2, (1, 3))]
+    assert (m.tokens_in, m.tokens_out) == (60, 10)     # 세 번째(c)는 이미 같은 묶음이라 묻지 않음
+    merged = apply_merges([a, b, c], groups)
+    assert [s.key for s in merged] == [2] and len(merged[0].titles) == 4 and merged[0].first_at == T0
+
+
+def test_기사_수가_같으면_먼저_생긴_사건으로():
+    a = story(1, [TITLES[0]], first_at=T0 + timedelta(hours=1))
+    b = story(2, [TITLES[1]], first_at=T0)
+    groups = Merger(RULES, judge=FakeMergeJudge({TITLES[0]: {TITLES[1]}})).plan([a, b], {1})
+    assert groups == [MergeGroup(2, (1,))]
+
+
+def test_판정기가_없거나_실패하면_합치지_않는다():
+    a, b = story(1, [TITLES[0]]), story(2, [TITLES[1]])
+    m = Merger(RULES)
+    assert m.plan([a, b], {1, 2}) == [] and m.asked == 2
+
+    def broken(base, cands):
+        raise LlmError("잘림")
+    m2 = Merger(RULES, judge=broken)
+    assert m2.plan([a, b], {1}) == [] and len(m2.failed) == 1
+
+
+def test_합치기_질문():
+    base = JudgeCandidate("구자욱 SSG 이적", T0, ())
+    p = merge_prompt(base, [JudgeCandidate("구자욱 308억", T0, ("최근",))])
+    assert "기준 사건:\n대표 제목 (12-05 09:00 KST): 구자욱 SSG 이적" in p
+    assert "1. 대표 제목 (12-05 09:00 KST): 구자욱 308억" in p and "   최근 제목: 최근" in p
+
+
+@pytest.mark.parametrize("text, expected", [('{"matches": [2, 1, 2], "reason": "r"}', [0, 1]),
+                                            ('{"matches": [], "reason": "r"}', [])])
+def test_합치기_판정기_번호_변환(text, expected):
+    judge = make_llm_merge_judge(fake_client(text), RULES)
+    cands = [JudgeCandidate("a", T0, ()), JudgeCandidate("b", T0, ())]
+    assert judge(JudgeCandidate("x", T0, ()), cands) == (expected, 50, 10)
+
+
+@pytest.mark.parametrize("text", ['{"matches": [3], "reason": "r"}', '{"matches": [0], "reason": "r"}',
+                                  '{"matches": 1, "reason": "r"}'])
+def test_합치기_판정기_범위_밖은_오류(text):
+    cands = [JudgeCandidate("a", T0, ()), JudgeCandidate("b", T0, ())]
+    with pytest.raises(LlmError):
+        make_llm_merge_judge(fake_client(text), RULES)(JudgeCandidate("x", T0, ()), cands)

@@ -15,6 +15,8 @@
       묶인 사건과 소속 기사 제목 (검수용, DB 읽기만).
   python -m processor cluster --dry-run [--ai] --replay 2026-12-01 2026-12-03
       그 기간(KST) 기사를 상태와 상관없이 기존 사건 없이 처음부터 다시 묶어 본다 (규칙 비교용, DB 읽기만, 6회차).
+  cluster --dry-run은 묶기 뒤 사건 합치기(같은 소식으로 쪼개진 사건 합치기, 7회차)까지 해서 보여 준다.
+  실제 실행의 합치기 DB 반영은 8회차.
 """
 
 from __future__ import annotations
@@ -371,7 +373,8 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
 
     from collector.settings import get_settings
     from processor import store
-    from processor.cluster import OVERSEAS, Clusterer, make_llm_judge
+    from processor.cluster import (OVERSEAS, Clusterer, Merger, apply_merges, make_llm_judge,
+                                   make_llm_merge_judge)
     from processor.similarity import TfidfModel, load_cluster_rules
 
     rules = load_cluster_rules()
@@ -415,10 +418,12 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
         for s in stories:
             s.vectors = [model.vector(t) for t in s.titles]
 
-        judge = None
+        judge = merge_judge = None
         if use_ai:
             from newscore.llm import make_client
-            judge = TimedJudge(make_llm_judge(make_client(), rules))
+            client = make_client()
+            judge = TimedJudge(make_llm_judge(client, rules))
+            merge_judge = TimedJudge(make_llm_merge_judge(client, rules))
         clusterer = Clusterer(rules, model, stories, judge=judge)
 
         saver = Saver(connect, conn, lambda c, *a: store.save_decision(c, schema, *a))
@@ -466,6 +471,25 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
         if saver.conn is not conn:
             saver.conn.close()
 
+    # --- 사건 합치기 (7회차): 지금은 dry-run에서만. DB 반영은 8회차 (migrations/010 예정) ---
+    merger = merge_groups = None
+    final_stories = clusterer.stories
+    if dry_run:
+        merger = Merger(rules, judge=merge_judge)
+        merge_started = time.monotonic()
+
+        def merge_progress(done: int, total: int) -> None:
+            if done % (PROGRESS_EVERY * 2) == 0 or done == total:
+                line = f"  … 합치기 {done}/{total}개 사건, {time.monotonic() - merge_started:.0f}초"
+                if merge_judge is not None:
+                    line += f", Claude {merge_judge.calls}회 (평균 {merge_judge.avg_seconds:.1f}·최대 {merge_judge.max_seconds:.1f})"
+                print(line + f", 실패 {len(merger.failed)}", flush=True)
+
+        touched_keys = {s.key for s in clusterer.stories if s.article_ids}
+        merge_groups = merger.plan(clusterer.stories, touched_keys, merge_progress)
+        before = {s.key: (s.headline, len(s.titles)) for s in clusterer.stories}
+        final_stories = apply_merges(clusterer.stories, merge_groups)
+
     # --- 결과 출력 ---
     counts = Counter(d.action for d in decisions)
     span = f"{articles[0][2].astimezone(KST):%m-%d %H:%M} ~ {articles[-1][2].astimezone(KST):%m-%d %H:%M} KST"
@@ -477,7 +501,7 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
             print(f"  {_ACTION_KO[action]:<22} {counts[action]:>5}건  {counts[action] / len(decisions):6.1%}")
     if use_ai:
         print(f"  토큰: 입력 {clusterer.tokens_in} / 출력 {clusterer.tokens_out}")
-    touched = [s for s in clusterer.stories if s.article_ids]
+    touched = [s for s in final_stories if s.article_ids]
     new_stories = [s for s in touched if s.is_new]
     multi = sorted((s for s in touched if len(s.titles) > 1), key=lambda s: (-len(s.titles), s.first_at))
     print(f"  사건: 새로 {len(new_stories)}개, 기사 2건 이상 {len(multi)}개, "
@@ -487,8 +511,26 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
     for d in decisions:
         if d.action == "pending":
             print(f"  보류 article {d.article_id}: {d.note}")
+    if merger is not None:
+        n_absorbed = sum(len(g.absorbed_keys) for g in merge_groups)
+        print(f"  사건 합치기: 후보가 있던 사건 {merger.asked}개, "
+              + (f"Claude {merge_judge.calls}회(토큰 입력 {merger.tokens_in} / 출력 {merger.tokens_out}), "
+                 if merge_judge is not None else "Claude 판정 안 함(--ai 없음), ")
+              + f"합친 묶음 {len(merge_groups)}개 → 사건 {n_absorbed}개 줄어 {len(touched)}개")
+        for f in merger.failed:
+            print(f"  합치기 실패 {f}")
+    else:
+        print("  사건 합치기: 실제 실행에서는 아직 건너뜀 (DB 반영은 8회차)")
+    if merge_groups:
+        print(f"\n■ 합친 사건 ({len(merge_groups)}묶음, 남는 사건 ← 흡수된 사건)")
+        for g in merge_groups:
+            h, n = before[g.target_key]
+            total = n + sum(before[k][1] for k in g.absorbed_keys)
+            print(f"  [합계 {total}건] {h} ({n}건)")
+            for k in g.absorbed_keys:
+                print(f"      ← {before[k][0]} ({before[k][1]}건)")
     if samples:
-        print(f"\n■ 기사가 많은 사건 (상위 {samples}개)")
+        print(f"\n■ 기사가 많은 사건 (상위 {samples}개{', 합친 뒤' if merge_groups else ''})")
         for s in multi[:samples]:
             teams = ",".join(sorted(s.teams)) or "-"
             print(f"  [{len(s.titles)}건 · {teams}] {s.headline}")
