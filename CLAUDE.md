@@ -29,7 +29,7 @@
 
 ## 현재 단계
 - 0단계: 모노레포 전환 + newscore 추출 (야구한줄 동작은 그대로). **완료**, main 병합 (2026-12-04). 기준점은 `before-monorepo` 브랜치.
-- 진행: 코리안리거 1단계 (수집·선수 매칭·후보 발견). 1회차(마이그레이션)·2회차(피드 점검)·3회차(newscore 확장)·4회차(klb 수집 뼈대) 완료 (2026-12-05). Google 뉴스 RSS는 robots.txt 금지로 미사용 (TECH_SPEC 4-1). 다음: 6회차 수집 시작(워크플로·pg_cron·피드 활성화, 7일 집계) → 5 대체 소스 조사·7 매칭·8 후보·9 리포트.
+- 진행: 코리안리거 1단계 (수집·선수 매칭·후보 발견). 1회차(마이그레이션)·2회차(피드 점검)·3회차(newscore 확장)·4회차(klb 수집 뼈대) 완료, 6회차(수집 시작: 워크플로·pg_cron·피드 활성화) 진행 중 (2026-12-05). Google 뉴스 RSS는 robots.txt 금지로 미사용 (TECH_SPEC 4-1). 다음: 7일 집계 → 5 대체 소스 조사·7 매칭·8 후보·9 리포트.
 - 야구한줄은 1단계 상태로 운영을 유지한다. 2단계(묶기·요약)와 웹은 요청이 있을 때만 한다.
 - 단계별 완료 기준은 `docs/klb/TECH_SPEC.md` 14장을 따른다.
 
@@ -41,12 +41,12 @@ apps/yagu/batch/     야구한줄 수집 배치 — collector/, config/, tests/,
 apps/yagu/web/       야구한줄 웹 (아직 없음)
 apps/klb/batch/      코리안리거 배치 — klb/(collect), config/, tests/, requirements.txt (web/은 아직 없음)
 db/yagu/migrations/  야구한줄 마이그레이션 (001~007 적용됨)
-db/klb/migrations/   코리안리거 마이그레이션 (001~003 적용됨)
+db/klb/migrations/   코리안리거 마이그레이션 (001~003 적용됨, 004 피드 활성화·005 pg_cron 작성)
 docs/                공통 문서 (newscore-contract.md)
 docs/yagu/           야구한줄 기획·설계 문서
 docs/klb/            코리안리거 브리핑 기획·설계 문서
 tools/               일회성·점검 스크립트 (compare_collect.py, klb_inspect_feeds.py)
-.github/workflows/   collect.yml (야구한줄 수집)
+.github/workflows/   collect.yml (야구한줄 수집), klb-collect.yml (코리안리거 수집) — 둘 다 pg_cron이 실행 요청
 ```
 
 ## 반드시 지킬 것

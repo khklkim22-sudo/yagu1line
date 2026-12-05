@@ -136,7 +136,7 @@ def classify(item: Item) -> Literal["keep", "candidate", "exclude"]: ...
 | Sport Bild 분데스리가 | 50건 (약 4.5일) | `CET` → 3회차에 해결 (위 참고), ETag 있으나 304 미지원 | 활성화 |
 | Google 뉴스 키워드 7개·선수별 13개 | 키워드 3~54건/일, 선수별 0~27건/일 | robots.txt 금지 (위 결정) | 사용 안 함 |
 
-- 활성화·주소 변경 UPDATE는 수집 배치가 준비되는 6회차 직전에 한 번에 적용한다.
+- 활성화·주소 변경은 `db/klb/migrations/004_activate_feeds.sql` (6회차, 2026-12-05 작성). 적용 후 활성 rss 11개.
 
 ### 4-2. 수집 주기 [결정]
 
@@ -394,6 +394,10 @@ transfer·injury 카드는 같은 선수의 열린 issue(`is_closed = false`, �
 - GitHub schedule은 믿을 수 없다. 야구한줄에서 12/3~12/4 약 31시간 동안 예정 120회 이상 중 1회만 실행됐다.
   그래서 야구한줄처럼 **Supabase pg_cron이 GitHub API(workflow_dispatch)로 실행을 요청**한다 (야구한줄 `db/yagu/migrations/006` 참고).
 - klb는 **전용 워크플로**를 두고 pg_cron이 **10분마다** 요청한다. 피드별 실제 주기(10분/30분)는 4-2의 수집 대상 조회가 정한다.
+  - 구현 (2026-12-05, 6회차): `.github/workflows/klb-collect.yml` (workflow_dispatch만, 백업 schedule 없음, concurrency `klb-collect`),
+    `db/klb/migrations/005_collect_dispatch_cron.sql` (작업 `klb-collect-dispatch`, 매시 4·14·24·34·44·54분 UTC — 야구한줄 7·22·37·52분과 겹치지 않게).
+  - 토큰은 야구한줄과 같은 Vault `github_dispatch_token`(같은 저장소의 Actions 쓰기 권한)을 쓴다. Secret은 `KLB_DATABASE_URL`.
+  - 실행 시간 영향: 하루 144회, 한 달 약 4,300회 (1회 약 1분이면 약 4,300분). 공개 저장소라 표준 러너 제한 없음.
 - 야구한줄 워크플로와는 분리한다 (한쪽 실패·지연이 다른 쪽에 영향을 주지 않게). 아래 "작업 하나에 모두" 안과 11-2 cron 예시는 채택하지 않았다.
 - 첫 주에 `batch_run`으로 실제 실행 시간을 측정한다.
 
@@ -487,5 +491,5 @@ GitHub Actions 스케줄은 정시보다 늦게 실행될 수 있다. `batch_run
 - [ ] kicker 마인츠·아우크스부르크·샬케 구단별 피드, Marca 아틀레티코 구단별 피드 주소 확인 후 추가
 - [x] description에 본문·이미지가 들어 있는지 — 12/5: Marca만 HTML·이미지 포함(정리 후 200자 저장), 본문 필드는 Bundesliga·kicker·Marca에 있으나 읽지 않음. 200자 재결정은 1주 측정 후
 - [ ] 매체 이용약관·robots.txt, Google 뉴스 RSS 이용 조건 — 12/5: seed 매체 피드 robots.txt 허용(kicker는 robots.txt 없음), Google 뉴스는 금지 → 미사용. 매체 이용약관은 남음
-- [ ] GitHub Actions 실제 실행 시간 (11-1 선택지 결정)
+- [ ] GitHub Actions 실제 실행 시간 — 6회차(12/5)부터 klb.batch_run으로 측정 시작 (공개 저장소로 11-1 결정은 끝남)
 - [ ] seed.sql의 '확인 필요' 소속 정보 정정

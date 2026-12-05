@@ -29,5 +29,7 @@ python -m klb collect --dry-run          # DB에 쓰지 않고 결과만
 python -m klb collect --feed-id 27       # 피드 하나만 (수집 주기 무시)
 ```
 
+- 자동 실행: `.github/workflows/klb-collect.yml`을 Supabase pg_cron이 10분마다 요청한다 (`db/klb/migrations/005`).
+  수동 실행·되돌리기 SQL은 005 파일 주석에 있다. GitHub Secret은 `KLB_DATABASE_URL`.
 - 수집 단계에서는 선수 매칭을 하지 않는다. 차단 도메인만 빼고 모두 `new`로 저장하고,
   매칭·후보 발견은 별도 `match` 작업이 한다 (TECH_SPEC 3-2, 2026-12-05 결정).
