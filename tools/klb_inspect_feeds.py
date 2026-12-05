@@ -4,10 +4,15 @@
     python tools/klb_inspect_feeds.py --feed-id 3       # 피드 하나
     python tools/klb_inspect_feeds.py --url https://as.com/rss/futbol/primera.xml   # seed에 없는 후보 주소 (DB 없이)
     python tools/klb_inspect_feeds.py --gn-samples 0    # Google 뉴스 링크 시험 생략
+    python tools/klb_inspect_feeds.py --stale-hours 48  # '멈춘 피드' ⚠ 기준 (기본 24시간)
 
 확인하는 것
   1. 피드별: HTTP 상태, 항목 수, 며칠치를 주는지, 시간당 건수(수집 주기 판단), ETag/304 지원,
-     pubDate 형식(해석 실패·미래 시각), description 길이와 HTML·이미지·본문 필드, robots.txt
+     pubDate 형식(해석 실패·미래 시각), description 길이와 HTML·이미지·본문 필드, robots.txt,
+     최신 항목 시각(KST)과 지금부터 몇 시간 전인지 — 응답은 200인데 갱신이 멈춘 피드를 찾는다
+     (2026-12-05: Marca 옛 주소, 스포츠동아 RSS가 200을 주면서 새 기사가 없었다)
+  ※ robots.txt가 금지한 피드는 요청하지 않고 '건너뜀'으로 표시한다 (2026-12-05~).
+     Google 뉴스는 robots.txt 금지라 아래 2·3은 지금 실행되지 않는다 (TECH_SPEC 4-1, 미사용 결정).
   2. Google 뉴스 링크 처리 방식 (TECH_SPEC 6장)
      ① 인코딩된 경로를 base64로 풀어 원문 URL이 보이는지
      ② 링크에 한 번 요청하면 원문으로 리다이렉트되는지 (또는 응답 HTML에 원문 주소가 있는지)
@@ -44,7 +49,9 @@ KST = timezone(timedelta(hours=9), "KST")
 MAX_DESC_LEN = 200                       # klb description 저장 길이 (1주 측정 후 재결정)
 DEFAULT_TZ = timezone.utc                # klb: 시간대 없는 pubDate는 UTC
 FUTURE_TOLERANCE = timedelta(minutes=10)
+DEFAULT_STALE_HOURS = 24.0               # 최신 항목이 이보다 오래되면 ⚠ (점검 표시용, 운영 판정에는 쓰지 않음)
 PAUSE_SEC = 1.0
+ROBOTS_DENIED = "금지⚠"
 _HTTP_IN_HTML_RE = re.compile(r'(?:href|data-n-au|content)="(https?://[^"]+)"')
 
 
@@ -65,6 +72,7 @@ class Report:
     items: int = 0
     hours: float | None = None           # 가장 오래된 ~ 최신 항목 사이 시간
     per_hour: float | None = None
+    newest: datetime | None = None       # 가장 최신 항목의 발행 시각 (UTC aware)
     cond: str = "-"                      # 304 지원 여부
     pub_formats: list[str] = field(default_factory=list)
     unparsed: int = 0
@@ -150,11 +158,17 @@ def check_robots(url: str, ua: str, timeout: float) -> str:
     cached = _robots_cache[base]
     if isinstance(cached, str):
         return cached
-    return "허용" if cached.can_fetch(ua, url) else "금지⚠"
+    return "허용" if cached.can_fetch(ua, url) else ROBOTS_DENIED
 
 
 def inspect_feed(row: FeedRow, ua: str, timeout: float) -> Report:
     rep = Report(row=row)
+    # robots.txt를 먼저 본다. 금지면 피드 자체를 요청하지 않는다 (Google 뉴스 등, TECH_SPEC 4-1).
+    rep.robots = check_robots(row.feed_url, ua, timeout)
+    if rep.robots == ROBOTS_DENIED:
+        rep.status = "건너뜀"
+        rep.note = "robots.txt 금지 → 피드를 요청하지 않음"
+        return rep
     try:
         first = fetch_feed(row.feed_url, user_agent=ua, timeout=timeout)
     except FetchError as e:
@@ -176,7 +190,6 @@ def inspect_feed(row: FeedRow, ua: str, timeout: float) -> Report:
         _pause()
     else:
         rep.cond = "헤더 없음"
-    rep.robots = check_robots(row.feed_url, ua, timeout)
 
     feed = parse_feed(first.content or b"", max_desc_len=MAX_DESC_LEN, default_tz=DEFAULT_TZ)
     items = feed.items
@@ -196,6 +209,8 @@ def inspect_feed(row: FeedRow, ua: str, timeout: float) -> Report:
         if i.published_raw:
             seen.setdefault(i.published_raw.strip().split()[-1], i.published_raw.strip())
     rep.pub_formats = list(seen.values())[:3]
+    if dated:
+        rep.newest = max(i.published_at for i in dated)
     if len(dated) >= 2:
         oldest = min(i.published_at for i in dated)
         newest = max(i.published_at for i in dated)
@@ -258,20 +273,37 @@ def _fmt(v: float | None, spec: str) -> str:
     return "-" if v is None else format(v, spec)
 
 
-def print_summary(reports: list[Report]) -> None:
-    print("\n■ 요약 (항목 범위 = 피드가 주는 가장 오래된~최신 항목 사이 시간)")
-    print(f"{'id':>3} {'종류':<11} {'활성':<2} {'이름':<22} {'상태':<6} {'항목':>4} {'범위h':>6} "
-          f"{'건/h':>5} {'조건부':<8} {'미해석':>3} {'미래':>3} {'desc평균':>6} {'HTML':>4} {'img':>3} "
-          f"{'본문':>3} robots")
+def _age_hours(r: Report, now: datetime) -> float | None:
+    """최신 항목이 지금부터 몇 시간 전인지."""
+    return None if r.newest is None else (now - r.newest).total_seconds() / 3600
+
+
+def _is_stale(r: Report, now: datetime, stale_hours: float) -> bool:
+    age = _age_hours(r, now)
+    return age is not None and age > stale_hours
+
+
+def _newest_kst(r: Report) -> str:
+    return "-" if r.newest is None else r.newest.astimezone(KST).strftime("%m-%d %H:%M")
+
+
+def print_summary(reports: list[Report], now: datetime, stale_hours: float) -> None:
+    print("\n■ 요약 (항목 범위 = 피드가 주는 가장 오래된~최신 항목 사이 시간, "
+          f"최신(KST) = 가장 새 항목, 경과h = 그로부터 지금까지, ⚠ = {stale_hours:g}시간 넘게 새 항목 없음)")
+    print(f"{'id':>3} {'종류':<11} {'활성':<2} {'이름':<22} {'상태':<6} {'항목':>4} {'최신(KST)':<11} "
+          f"{'경과h':>6} {'범위h':>6} {'건/h':>5} {'조건부':<8} {'미해석':>3} {'미래':>3} {'desc평균':>6} "
+          f"{'HTML':>4} {'img':>3} {'본문':>3} robots")
     for r in reports:
         row = r.row
+        mark = " ⚠" if _is_stale(r, now, stale_hours) else ""
         print(f"{row.feed_id or '-':>3} {row.feed_type:<11} {'Y' if row.is_active else '-':<2} "
-              f"{row.label[:22]:<22} {r.status[:6]:<6} {r.items:>4} {_fmt(r.hours, '.1f'):>6} "
+              f"{row.label[:22]:<22} {r.status[:6]:<6} {r.items:>4} {_newest_kst(r):<11} "
+              f"{_fmt(_age_hours(r, now), '.1f'):>6} {_fmt(r.hours, '.1f'):>6} "
               f"{_fmt(r.per_hour, '.1f'):>5} {r.cond[:8]:<8} {r.unparsed:>3} {r.future:>3} "
-              f"{r.desc_avg_raw:>6} {r.desc_html:>4} {r.desc_img:>3} {r.full_content:>3} {r.robots}")
+              f"{r.desc_avg_raw:>6} {r.desc_html:>4} {r.desc_img:>3} {r.full_content:>3} {r.robots}{mark}")
 
 
-def print_details(reports: list[Report]) -> None:
+def print_details(reports: list[Report], now: datetime, stale_hours: float) -> None:
     print("\n■ 피드별 상세")
     for r in reports:
         row = r.row
@@ -281,6 +313,9 @@ def print_details(reports: list[Report]) -> None:
             print(f"  상태: {r.status}")
         if r.note:
             print(f"  참고: {r.note.strip()}")
+        if r.newest is not None:
+            stale = f" ⚠ {stale_hours:g}시간 넘게 새 항목 없음" if _is_stale(r, now, stale_hours) else ""
+            print(f"  최신 항목: KST {_newest_kst(r)} ({_age_hours(r, now):.1f}시간 전){stale}")
         for raw in r.pub_formats:
             print(f"  pubDate 예: {raw!r}")
         if r.desc_max_raw:
@@ -325,6 +360,8 @@ def main() -> int:
     ap.add_argument("--feed-id", type=int)
     ap.add_argument("--url", action="append", help="DB 없이 이 주소만 점검 (여러 번 지정 가능)")
     ap.add_argument("--gn-samples", type=int, default=3, help="Google 뉴스 링크 시험 표본 수")
+    ap.add_argument("--stale-hours", type=float, default=DEFAULT_STALE_HOURS,
+                    help="최신 항목이 이 시간보다 오래되면 ⚠ 표시 (기본 24)")
     args = ap.parse_args()
 
     ua = os.getenv("COLLECTOR_USER_AGENT") or "klb-feed-inspect/0.1"
@@ -343,11 +380,17 @@ def main() -> int:
         print(f"  점검 중 {i}/{len(feeds)}: {row.label[:40]}", flush=True)
         reports.append(inspect_feed(row, ua, timeout))
 
-    print_summary(reports)
-    print_details(reports)
+    now = datetime.now(timezone.utc)
+    print_summary(reports, now, args.stale_hours)
+    print_details(reports, now, args.stale_hours)
     print_google(reports, args.gn_samples, ua, timeout, domains)
-    failed = sum(1 for r in reports if r.status != "200")
-    print(f"\n끝: 피드 {len(reports)}개, 응답 실패 {failed}개")
+    skipped = sum(1 for r in reports if r.status == "건너뜀")
+    failed = sum(1 for r in reports if r.status not in ("200", "건너뜀"))
+    stale = [r for r in reports if _is_stale(r, now, args.stale_hours)]
+    print(f"\n끝: 피드 {len(reports)}개, robots 금지로 건너뜀 {skipped}개, 응답 실패 {failed}개, "
+          f"{args.stale_hours:g}시간 넘게 새 항목 없음 {len(stale)}개")
+    for r in stale:
+        print(f"  ⚠ [{r.row.feed_id or '-'}] {r.row.label} — 최신 KST {_newest_kst(r)}")
     return 0
 
 
