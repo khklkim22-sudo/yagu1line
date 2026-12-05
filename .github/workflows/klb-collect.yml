@@ -8,6 +8,7 @@
 # - 비밀값은 저장소 Settings > Secrets and variables > Actions의 KLB_DATABASE_URL에서만 읽는다
 #   (klb_batch 역할: klb 스키마만 읽고 쓴다, db/klb/migrations/003).
 # - 공개 저장소라 표준 러너 실행 시간 제한이 없다. 하루 144회, 실제 소요 시간은 batch_run으로 잰다.
+# - 수집 다음 단계로 선수 매칭(python -m klb match)을 같은 실행 안에서 한다 (7회차, 실행 횟수는 그대로).
 
 name: klb-collect
 
@@ -67,3 +68,17 @@ jobs:
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           if [ -n "$FEED_ID" ]; then args+=(--feed-id "$FEED_ID"); fi
           python -m klb collect "${args[@]}"
+
+      # 선수 매칭 (TECH_SPEC 5-1, 7회차): new 기사 → matched / excluded.
+      # 수집이 실패(연속 실패 알림 등)해도 이미 저장된 기사는 매칭한다. feed_id 지정 실행에서도 돈다.
+      - name: 매칭 실행
+        if: ${{ !cancelled() }}
+        working-directory: apps/klb/batch
+        env:
+          KLB_DATABASE_URL: ${{ secrets.KLB_DATABASE_URL }}
+          PYTHONUNBUFFERED: "1"
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=()
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          python -m klb match "${args[@]}"

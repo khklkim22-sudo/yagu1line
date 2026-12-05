@@ -150,7 +150,7 @@ SELECT p.player_id, v.alias, v.lang, v.is_ambiguous
     ('son-heung-min', '손흥민', 'ko', false),
     ('son-heung-min', 'Heung-min Son', NULL, false),
     ('son-heung-min', 'Son Heungmin', NULL, false),
-    ('son-heung-min', 'Sonny', NULL, false),
+    ('son-heung-min', 'Sonny', NULL, true),     -- 2026-12-05: Sonny Gray 등과 구분 (007)
     ('son-heung-min', 'ソン・フンミン', 'ja', false),
     ('son-heung-min', 'Heungmin Son', NULL, false),
     ('lee-kang-in', 'Lee Kang-in', NULL, false),

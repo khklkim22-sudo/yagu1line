@@ -207,6 +207,15 @@ SELECT * FROM eff
 5. 매칭된 선수가 하나라도 있으면 `article.status = 'matched'`.
 6. 한 기사에 여러 선수가 나오면 모두 연결한다. 코리안 더비 등은 카드 하나에 선수 여럿이 붙는다.
 
+구현 (2026-12-05, 7회차): `apps/klb/batch/klb/matcher.py`(DB 없는 엔진), `match_job.py`(`python -m klb match`).
+- 정규화: NFKC + casefold, 곡선 따옴표 → `'`, 여러 하이픈 → `-`, 공백 정리. 라틴 별칭의 하이픈·공백은 서로 같게 본다 (`Kim Min-jae` = `Kim Min jae`).
+- 현재 소속 = `player_club`에서 오늘이 `valid_from`~`valid_to`(NULL은 무기한) 안에 드는 것. `is_tracked = false` 선수는 매칭하지 않는다.
+- 매칭 없는 기사는 바로 `excluded` (2026-12-05 결정). 8회차 후보 발견을 넣을 때 최근 `excluded`를 한 번 다시 본다.
+- 한 회차 최대 500건(`policy.MATCH_LIMIT`), 한 트랜잭션, `batch_run.job_name = 'match'`(item_count = 처리 기사 수).
+- 수집 워크플로(`klb-collect.yml`)의 다음 단계로 실행한다 (실행 횟수 그대로).
+- 별칭 `Sonny`(손흥민)는 MLB의 Sonny Gray 등과 겹쳐 모호 별칭으로 바꿨다 (`db/klb/migrations/007`).
+- 첫 확인 (12/5): 수집 기사 217건 중 매칭 0건 — 현재 피드가 리그·매체 전체 뉴스이고 비시즌이라서. 대체 소스(5회차)가 매칭 수를 좌우한다.
+
 ### 5-2. 후보 발견 [결정]
 
 매칭된 선수가 없을 때만 후보를 찾는다.

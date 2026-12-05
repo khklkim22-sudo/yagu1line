@@ -34,6 +34,9 @@ ALERT_FAIL_COUNT = 5
 # 여유가 없으면 10분 주기 피드가 한 회차씩 건너뛰어진다 (2026-12-05 결정, TECH_SPEC 4-2)
 DUE_GRACE = "2 minutes"
 
+# 매칭 작업이 한 회차에 처리하는 new 기사 최대 건수 (TECH_SPEC 5-1). 밀린 기사는 다음 회차에 이어서 한다.
+MATCH_LIMIT = 500
+
 URL_RULES_PATH = CONFIG_DIR / "url_rules.yaml"
 
 

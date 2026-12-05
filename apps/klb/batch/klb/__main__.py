@@ -1,6 +1,7 @@
 """명령줄 진입점: python -m klb <명령>
 
   python -m klb collect [--dry-run] [--feed-id N]
+  python -m klb match   [--dry-run] [--limit N]
 """
 
 from __future__ import annotations
@@ -21,11 +22,18 @@ def main(argv: list[str] | None = None) -> int:
     p_collect.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 결과만 출력")
     p_collect.add_argument("--feed-id", type=int, help="이 피드만 수집 (수집 주기 무시)")
 
+    p_match = sub.add_parser("match", help="new 기사에서 추적 선수를 찾아 연결 (matched/excluded)")
+    p_match.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 결과만 출력")
+    p_match.add_argument("--limit", type=int, help="한 번에 처리할 기사 수 (기본 policy.MATCH_LIMIT)")
+
     args = parser.parse_args(argv)
 
     if args.command == "collect":
         from klb.run import run_collect
         return run_collect(dry_run=args.dry_run, feed_id=args.feed_id)
+    if args.command == "match":
+        from klb.match_job import run_match
+        return run_match(dry_run=args.dry_run, limit=args.limit)
     return 2
 
 

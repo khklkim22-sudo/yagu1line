@@ -4,15 +4,17 @@
 
 - 기획: [docs/klb/PRD.md](../../docs/klb/PRD.md)
 - 기술 설계: [docs/klb/TECH_SPEC.md](../../docs/klb/TECH_SPEC.md)
-- DB: 스키마 원본 [docs/klb/schema.sql](../../docs/klb/schema.sql), 운영 적용은 `db/klb/migrations/` (001~003 적용됨)
+- DB: 스키마 원본 [docs/klb/schema.sql](../../docs/klb/schema.sql), 운영 적용은 `db/klb/migrations/` (001~007 적용됨)
 
 ## 구조
 
 ```
 apps/klb/
 ├─ batch/
-│  ├─ klb/            # python -m klb <명령>  (지금: collect)
+│  ├─ klb/            # python -m klb <명령>  (지금: collect, match)
 │  │  ├─ policy.py    # klb 정책 값, classify(차단 도메인만 제외), 수집 대상 조회(league_window)
+│  │  ├─ matcher.py   # 선수 매칭 엔진 (DB 없음, TECH_SPEC 5-1)
+│  │  ├─ match_job.py # new 기사 → matched / excluded, article_player
 │  │  ├─ run.py       # newscore.pipeline.run_collect에 정책을 넘겨 실행
 │  │  └─ settings.py  # KLB_DATABASE_URL, KLB_USER_AGENT, KLB_TIMEOUT
 │  ├─ config/url_rules.yaml   # URL 정규화 (TECH_SPEC 6장)
@@ -27,9 +29,11 @@ apps/klb/
 cd apps\klb\batch
 python -m klb collect --dry-run          # DB에 쓰지 않고 결과만
 python -m klb collect --feed-id 27       # 피드 하나만 (수집 주기 무시)
+python -m klb match --dry-run            # 매칭 결과만 출력 (DB 변경 없음)
 ```
 
 - 자동 실행: `.github/workflows/klb-collect.yml`을 Supabase pg_cron이 10분마다 요청한다 (`db/klb/migrations/005`).
   수동 실행·되돌리기 SQL은 005 파일 주석에 있다. GitHub Secret은 `KLB_DATABASE_URL`.
 - 수집 단계에서는 선수 매칭을 하지 않는다. 차단 도메인만 빼고 모두 `new`로 저장하고,
   매칭·후보 발견은 별도 `match` 작업이 한다 (TECH_SPEC 3-2, 2026-12-05 결정).
+  워크플로에서 수집 다음 단계로 `python -m klb match`가 돈다 (후보 발견은 8회차에 추가).
