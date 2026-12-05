@@ -66,5 +66,13 @@ def test_player_without_club_still_matches_unambiguous():
     assert M.match("Kim Ha-seong free agency", None) == {KIM_HS: "alias"}
 
 
+def test_given_name_only_alias_spanish_press():
+    # Marca 표기 "Kang in" (2026-12-05) — 별칭 'Kang-in'이 하이픈·공백 같게 보기로 잡힌다
+    m = Matcher([PlayerTerms(LEE_KI, [("Kang-in", False), ("Kangin", False)], [])])
+    assert m.match('Kang in: "¿Si Simeone nos faltó el respeto? No pienso así"', None) == {LEE_KI: "alias"}
+    assert m.match("Kang-In Lee: \"Estamos bien\"", None) == {LEE_KI: "alias"}
+    assert m.match("Kangaroo Kingston", None) == {}
+
+
 def test_alias_count():
     assert M.alias_count == 10   # 4 + 2 + 2 + 1 + 1

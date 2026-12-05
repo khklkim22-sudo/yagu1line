@@ -158,6 +158,8 @@ SELECT p.player_id, v.alias, v.lang, v.is_ambiguous
     ('lee-kang-in', 'Kang-in Lee', NULL, false),
     ('lee-kang-in', 'Kangin Lee', NULL, false),
     ('lee-kang-in', 'Lee Kangin', NULL, false),
+    ('lee-kang-in', 'Kang-in', NULL, false),     -- 2026-12-05: 스페인 매체는 이름만 씀 ("Kang in"), 008
+    ('lee-kang-in', 'Kangin', NULL, false),      -- 2026-12-05: 008
     ('lee-kang-in', 'イ・ガンイン', 'ja', false),
     ('kim-min-jae', 'Kim Min-jae', NULL, false),
     ('kim-min-jae', '김민재', 'ko', false),
@@ -379,6 +381,8 @@ SELECT p.player_id, v.feed_url, 'google_news', v.lang, p.name_ko || ' 선수별 
 --  verified  = 2026-12-04 피드를 직접 열어 확인 (활성화해서 넣음)
 --  indirect  = 피드 목록 사이트(Feeder·FeedSpot)에서 작동 중으로 표시. 브라우저 확인 후 활성화
 --  unverified = 주소 형식만 추정. 브라우저 확인 후 활성화
+--  ※ 운영 중 바뀐 주소·활성 여부는 db/klb/migrations/004(활성화·Bundesliga 주소)·006(ESPN·Marca 비활성)·008(Marca 새 주소·구단별 피드)에 있다.
+--    아래 목록은 008까지 반영 (Marca 주소, 구단별 4개). 004·006의 주소·활성 변경은 아직 이 목록에 반영하지 않았다.
 INSERT INTO feed (source_id, league_id, feed_url, feed_type, lang, verify_status, verified_at, is_active, memo)
 SELECT s.source_id, l.league_id, v.feed_url, 'rss', v.lang,
        CASE WHEN v.status = 'verified' THEN 'verified' ELSE 'unverified' END,
@@ -396,7 +400,11 @@ SELECT s.source_id, l.league_id, v.feed_url, 'rss', v.lang,
     ('kicker', 'BUNDESLIGA', 'https://newsfeed.kicker.de/news/bundesliga', 'de', 'indirect', 'kicker 분데스리가. 옛 주소 rss.kicker.de는 갱신 중단'),
     ('kicker', 'BUNDESLIGA', 'https://newsfeed.kicker.de/team/fc-bayern-muenchen', 'de', 'indirect', 'kicker 바이에른 뮌헨 구단별. 마인츠·아우크스부르크·샬케 구단별 주소는 kicker 사이트에서 확인 후 추가'),
     ('Sport Bild', 'BUNDESLIGA', 'https://sportbild.bild.de/feed/bundesliga.xml', 'de', 'indirect', 'Sport Bild 분데스리가 (하루 약 8건)'),
-    ('Marca', 'LALIGA', 'https://e00-marca.uecdn.es/rss/futbol/primera-division.xml', 'es', 'indirect', 'Marca 라리가. 아틀레티코 구단별 피드 주소는 marca.com에서 확인 후 추가')
+    ('Marca', 'LALIGA', 'https://www.marca.com/rss/futbol/primera-division.xml', 'es', 'verified', 'Marca 라리가 (2026-12-05 새 주소, 008)'),
+    ('Marca', 'LALIGA', 'https://www.marca.com/rss/futbol/atletico.xml', 'es', 'verified', 'Marca 아틀레티코 구단별 (2026-12-05 추가, 008)'),
+    ('kicker', 'BUNDESLIGA', 'https://newsfeed.kicker.de/team/1-fsv-mainz-05', 'de', 'verified', 'kicker 마인츠 구단별 (2026-12-05 추가, 008)'),
+    ('kicker', 'BUNDESLIGA', 'https://newsfeed.kicker.de/team/fc-augsburg', 'de', 'verified', 'kicker 아우크스부르크 구단별 (2026-12-05 추가, 008)'),
+    ('kicker', 'BUNDESLIGA', 'https://newsfeed.kicker.de/team/fc-schalke-04', 'de', 'verified', 'kicker 샬케 구단별 (2026-12-05 추가, 008)')
   ) AS v(source_name, league_code, feed_url, lang, status, memo)
   JOIN source s ON s.name = v.source_name
   JOIN league l ON l.code = v.league_code;

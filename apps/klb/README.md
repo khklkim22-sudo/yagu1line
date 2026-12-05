@@ -4,7 +4,7 @@
 
 - 기획: [docs/klb/PRD.md](../../docs/klb/PRD.md)
 - 기술 설계: [docs/klb/TECH_SPEC.md](../../docs/klb/TECH_SPEC.md)
-- DB: 스키마 원본 [docs/klb/schema.sql](../../docs/klb/schema.sql), 운영 적용은 `db/klb/migrations/` (001~007 적용됨)
+- DB: 스키마 원본 [docs/klb/schema.sql](../../docs/klb/schema.sql), 운영 적용은 `db/klb/migrations/` (001~008 적용됨)
 
 ## 구조
 
