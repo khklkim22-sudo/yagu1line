@@ -49,7 +49,11 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
     Secret `ANTHROPIC_API_KEY`(Actions 전용 키 권장). 새 기사가 없으면 batch_run 없이 바로 끝난다.
   - 9회차 보완: 판정 보류·합치기 판정 실패가 있으면 batch_run을 failed로 닫고 error_msg에 건수·첫 오류, 종료 코드 1
     (첫 자동 실행 530·536이 키 문제로 전부 보류인데 success로 남았던 것 때문).
-  - 다음: 자동 묶기 첫 주 batch_run(job_name='cluster')으로 실행 시간·보류 확인 → 한 줄 요약(10회차)
+  - 10회차 한 줄 요약 (12/6, dry-run 시험까지): `processor/summary.py`, `config/summary_rules.yaml`, `summarize --dry-run`.
+    입력은 제목만(PRD 9장 rss_desc 항목은 상담 전까지 미결정 유지), 사진 기사만 모인 사건은 요약 안 함(결정 (가)).
+    1차 비교(제목만 vs 제목+설명, 20개) → 프롬프트 보완(사건을 설명, 핵심 사건 하나, 숫자 뜻 유지) + 한 문장 검사 → 2차 20개 중 15개 통과·5개 사진 건너뜀.
+    남은 약점: 제목에 이름이 없는 사건(394, 사실은 461 페덱과 같은 소식 — 합치기 누락)은 부정확하다.
+  - 다음: 11회차 — migrations/011(summary_article_count), 요약 저장·기존 사건 채우기, Actions 자동 요약 단계. 자동 묶기 첫 주 측정은 계속
   - 유료 API 호출은 사용자 확인 후에만 한다 (`llm-check`도 `--send`를 줄 때만 호출).
   - **베타까지는 동작 여부만 확인하고 토큰 상한은 만들지 않는다** (2026-12-05 사용자 결정, 베타 테스트 이후 검토).
   - 인증: 로컬은 `ant auth login`(권장) 또는 `.env`의 `ANTHROPIC_API_KEY`. Actions는 Secret `ANTHROPIC_API_KEY` (9회차 자동 묶기).
@@ -131,6 +135,7 @@ python -m processor llm-check [--send]            # Claude 연결 확인 (--send
 python -m processor cluster --dry-run [--ai] [--limit N]   # 묶기 결과만 출력 (DB 읽기만, --ai면 Claude 판정 호출)
 python -m processor cluster [--limit N]           # 실제 묶기 (운영 DB 쓰기 + Claude 판정, 사용자 확인 후)
 python -m processor cluster-report [--min N] [--limit N] [--story ID ...]  # 묶인 사건의 기사 제목 (검수용, DB 읽기만)
+python -m processor summarize --dry-run [--limit 20] [--story ID ...] [--input title|desc|both]  # 한 줄 요약 시험 (DB 읽기만, Claude 호출)
 python -m processor cluster --dry-run [--ai] --replay 2026-12-01 2026-12-03   # 그 기간을 처음부터 다시 묶어 보기 (규칙 비교, DB 읽기만, 합치기 포함)
 ```
 - 자동 수집: `.github/workflows/collect.yml` (매시 7·22·37·52분 + 수동 실행, Secret `DATABASE_URL`).

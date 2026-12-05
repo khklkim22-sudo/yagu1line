@@ -15,6 +15,9 @@
       묶인 사건과 소속 기사 제목 (검수용, DB 읽기만).
   python -m processor cluster --dry-run [--ai] --replay 2026-12-01 2026-12-03
       그 기간(KST) 기사를 상태와 상관없이 기존 사건 없이 처음부터 다시 묶어 본다 (규칙 비교용, DB 읽기만, 6회차).
+  python -m processor summarize --dry-run [--limit N] [--story ID ...] [--input title|desc|both]
+      사건 한 줄 요약을 Claude로 만들어 출력만 한다 (10회차, DB 읽기만, 소액 과금). 기본은 시험용 사건 20개
+      (기사 많은 사건·2~9건 사건·1건 사건을 섞어서). both는 같은 사건을 '제목만'과 '제목+설명'으로 각각 요약해 비교한다.
   cluster는 묶기 뒤 사건 합치기(같은 소식으로 쪼개진 사건 합치기, 7회차)까지 한다.
   실제 실행은 합친 결과를 저장한다: 흡수된 사건은 status 'merged' + merged_into (8회차, migrations/010).
 """
@@ -603,6 +606,81 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
     return 0
 
 
+def summarize_command(limit: int, story_ids: list[int] | None, input_mode: str) -> int:
+    """사건 한 줄 요약 시험 (10회차, dry-run 전용: DB 읽기만, Claude 호출은 사건마다 1~2회 × 입력 방식 수)."""
+    import time
+
+    from newscore import store as ns_store
+
+    from collector.settings import get_settings
+    from processor import store
+    from processor.similarity import load_cluster_rules
+    from processor.summary import load_summary_rules, make_llm_ask, summarize_story
+
+    rules = load_summary_rules()
+    llm_rules = load_cluster_rules()
+    settings = get_settings()
+    if not settings.database_url:
+        print("DATABASE_URL이 없습니다. 저장소 최상위 .env를 확인하세요.")
+        return 1
+    modes = {"title": [False], "desc": [True], "both": [False, True]}[input_mode]
+    with ns_store.connect(settings.database_url, application_name="yagu-summary") as conn:
+        conn.read_only = True
+        ids = story_ids or store.pick_summary_stories(conn, settings.db_schema, limit)
+        stories = store.load_summary_stories(conn, settings.db_schema, ids, with_desc=True in modes)
+    if not stories:
+        print("요약할 사건(draft)이 없습니다.")
+        return 0
+
+    from newscore.llm import make_client
+    ask = make_llm_ask(make_client(), llm_rules)
+    label = {False: "제목만", True: "제목+설명"}
+    totals = {m: Counter() for m in modes}
+    started = time.monotonic()
+    for i, s in enumerate(stories, 1):
+        print(f"\n■ 사건 {s.story_id} · 기사 {s.article_count}건 · 구단 {s.teams or '-'}")
+        print(f"  대표: {s.headline}")
+        for a in s.articles[1:4]:
+            print(f"      · {a.title}")
+        if len(s.articles) > 4:
+            print(f"      · … 외 {len(s.articles) - 4}건")
+        for use_desc in modes:
+            r = summarize_story(s, ask, rules, use_desc)
+            c = totals[use_desc]
+            c["calls"] += r.attempts
+            c["tokens_in"] += r.tokens_in
+            c["tokens_out"] += r.tokens_out
+            tag = f"  [{label[use_desc]}]"
+            if r.skipped:
+                c["skipped"] += 1
+                print(f"{tag} — 요약 안 함: {r.skipped}")
+                continue
+            if r.error:
+                c["error"] += 1
+                print(f"{tag} ✗ 호출 오류: {r.error}")
+                continue
+            if r.summary is None:
+                c["rejected"] += 1
+                print(f"{tag} ✗ 검사 통과 못 함 ({r.problem}): {r.rejected}")
+            else:
+                c["ok"] += 1
+                if r.first_problem:
+                    c["retried"] += 1
+                print(f"{tag} {r.summary}  ({len(r.summary)}자"
+                      + (f", 다시 요청: {r.first_problem}" if r.first_problem else "") + ")")
+            print(f"      이유: {r.reason}")
+        if i % 10 == 0:
+            print(f"  … {i}/{len(stories)}개 사건, {time.monotonic() - started:.0f}초", flush=True)
+
+    print(f"\n[dry-run] 사건 {len(stories)}개, {time.monotonic() - started:.0f}초")
+    for use_desc in modes:
+        c = totals[use_desc]
+        print(f"  [{label[use_desc]}] 통과 {c['ok']}개(다시 요청 후 통과 {c['retried']}), 검사 실패 {c['rejected']}, 사진 사건 건너뜀 {c['skipped']}, "
+              f"호출 오류 {c['error']} / Claude {c['calls']}회, 토큰 입력 {c['tokens_in']} / 출력 {c['tokens_out']}")
+    print("\nDB 변경 없음 (dry-run, 요약 저장은 11회차).")
+    return 1 if any(totals[m]["error"] for m in modes) else 0
+
+
 def cluster_report(min_count: int, limit: int, story_ids: list[int] | None) -> int:
     """묶인 사건의 소속 기사 제목을 보여 준다 (5회차 검수용, DB 읽기만)."""
     from newscore import store as ns_store
@@ -654,7 +732,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--min", type=int, default=5, help="기사 수가 이 이상인 사건만 (기본 5)")
     p.add_argument("--limit", type=int, default=10, help="보여 줄 사건 수, 기사 많은 순 (기본 10)")
     p.add_argument("--story", type=int, nargs="+", help="이 사건 번호만 (--min·--limit 무시)")
+    p = sub.add_parser("summarize", help="사건 한 줄 요약 시험 (10회차, --dry-run 전용, Claude 호출)")
+    p.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 결과만 출력 (10회차는 필수)")
+    p.add_argument("--limit", type=int, default=20, help="시험할 사건 수 (기본 20, --story가 있으면 무시)")
+    p.add_argument("--story", type=int, nargs="+", help="이 사건 번호만")
+    p.add_argument("--input", choices=("title", "desc", "both"), default="title",
+                   help="Claude에 넘길 입력: title=제목만, desc=제목+RSS 설명, both=둘 다 비교 (기본 title)")
     args = parser.parse_args(argv)
+    if args.command == "summarize":
+        if not args.dry_run:
+            parser.error("summarize는 아직 --dry-run만 됩니다 (요약 저장은 11회차)")
+        return summarize_command(args.limit, args.story, args.input)
     if args.command == "cluster-report":
         return cluster_report(args.min, args.limit, args.story)
     if args.command == "cluster":

@@ -7,6 +7,7 @@
   story_team     구단 태그 (on conflict do nothing). 해외야구는 team_id 99 (migrations/009)
 기사 하나마다 트랜잭션 하나: 중간에 실패해도 앞에서 묶은 기사는 남는다.
 합치기(8회차, save_merge): 묶음 하나마다 트랜잭션 하나. 흡수된 사건은 status 'merged' + merged_into (migrations/010).
+요약(10회차): pick_summary_stories·load_summary_stories는 읽기만 (저장은 11회차).
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from psycopg import sql
 
 from newscore.store import table
 from processor.cluster import Decision, MergeGroup, Story
+from processor.summary import SummaryArticle, SummaryStory
 
 
 def load_team_ids(conn, schema: str) -> dict[str, int]:
@@ -209,3 +211,62 @@ def has_merged_column(conn, schema: str) -> bool:
     return conn.execute(
         "select 1 from information_schema.columns where table_schema = %s and table_name = 'story' "
         "and column_name = 'merged_into'", (schema,)).fetchone() is not None
+
+
+# --- 한 줄 요약 (10회차, 읽기만) ---
+
+def pick_summary_stories(conn, schema: str, n: int) -> list[int]:
+    """요약 시험용 사건 번호 n개: 기사 많은 사건 ≈35%, 2~9건 사건 ≈35%(최근), 1건 사건 나머지(최근). draft만."""
+    story = table(schema, "story")
+    n_big = max(1, round(n * 0.35))
+    n_mid = max(1, round(n * 0.35))
+    n_one = max(0, n - n_big - n_mid)
+    picks: list[int] = []
+    for where, order, k in (("article_count >= 10", "article_count desc, story_id", n_big),
+                            ("article_count between 2 and 9", "last_at desc, story_id", n_mid),
+                            ("article_count = 1", "last_at desc, story_id", n_one)):
+        if k <= 0:
+            continue
+        rows = conn.execute(
+            sql.SQL("select story_id from {} where status = 'draft' and " + where
+                    + " and not (story_id = any(%s)) order by " + order + " limit %s").format(story),
+            (picks, k),
+        ).fetchall()
+        picks += [r[0] for r in rows]
+    if len(picks) < n:        # 큰 사건이 모자라면 2건 이상 사건으로 채운다
+        rows = conn.execute(
+            sql.SQL("select story_id from {} where status = 'draft' and not (story_id = any(%s))"
+                    " order by article_count desc, last_at desc limit %s").format(story),
+            (picks, n - len(picks)),
+        ).fetchall()
+        picks += [r[0] for r in rows]
+    return picks
+
+
+def load_summary_stories(conn, schema: str, story_ids: list[int], with_desc: bool) -> list[SummaryStory]:
+    """요약 입력: 사건(draft만)과 소속 기사(발행 순). with_desc면 rss_desc도 읽는다 (처리용, 화면 노출 금지)."""
+    t = {name: table(schema, name) for name in ("story", "story_team", "team", "article", "source")}
+    rows = conn.execute(
+        sql.SQL("""
+            select s.story_id, s.article_count, s.headline,
+                   coalesce((select string_agg(tm.code, ',' order by tm.code)
+                               from {story_team} st join {team} tm using (team_id)
+                              where st.story_id = s.story_id), ''),
+                   a.article_id, a.title, src.name, a.published_at,
+                   case when %(with_desc)s then a.rss_desc end
+              from {story} s
+              join {article} a on a.story_id = s.story_id
+              join {source} src on src.source_id = a.source_id
+             where s.story_id = any(%(ids)s) and s.status = 'draft'
+             order by s.story_id, a.published_at, a.article_id
+        """).format(**t),
+        {"ids": story_ids, "with_desc": with_desc},
+    ).fetchall()
+    stories: dict[int, SummaryStory] = {}
+    for sid, count, headline, teams, aid, title, source, published_at, desc in rows:
+        s = stories.get(sid)
+        if s is None:
+            s = stories[sid] = SummaryStory(sid, count, headline, teams)
+        s.articles.append(SummaryArticle(aid, title, source, published_at, desc))
+    order = {sid: i for i, sid in enumerate(story_ids)}
+    return sorted(stories.values(), key=lambda s: order[s.story_id])
