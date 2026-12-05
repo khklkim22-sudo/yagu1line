@@ -7,6 +7,7 @@
 --    있는 행은 운영 전에 관리자 화면이나 SQL로 바로잡는다.
 --  - 피드는 모두 is_active = false, verify_status = 'unverified'로 넣는다.
 --    브라우저로 확인한 뒤 맨 아래 UPDATE 예시로 활성화한다.
+--  - 운영 DB 적용은 db/klb/migrations/002_seed.sql (이 파일 본문의 복사본).
 -- =====================================================================
 
 SET search_path = klb, public;

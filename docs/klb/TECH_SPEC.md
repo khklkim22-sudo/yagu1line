@@ -22,7 +22,7 @@ sports-news/                    # 모노레포 (야구한줄 + 코리안리거 �
 | --- | --- | --- |
 | 웹 | Next.js (App Router) + Vercel | 서버 렌더링, 공개 페이지는 ISR |
 | DB | PostgreSQL (Supabase), `klb` 스키마 | 야구한줄과 같은 프로젝트, 스키마로 분리 |
-| 배치 | Python 3.11+ + GitHub Actions 스케줄 | 두 서비스 수집을 작업 하나로 묶어 실행 |
+| 배치 | Python 3.11+ + GitHub Actions | klb 전용 워크플로, Supabase pg_cron이 10분마다 실행 요청 (11-1) |
 | 요약 | Claude API (저가 모델) | `newscore.llm`을 야구한줄과 공유 |
 | 관리자 인증 | Supabase Auth (이메일 매직 링크) | 허용 이메일 목록으로 1인 제한 |
 | 분석·광고 | GA4, 구글 애드센스 | |
@@ -74,7 +74,10 @@ def classify(item: Item) -> Literal["keep", "candidate", "exclude"]: ...
 ```
 
 - 야구한줄: KBO 키워드·구단·선수 사전으로 판정
-- 코리안리거 브리핑: 5장의 선수 매칭·후보 발견으로 판정
+- 코리안리거 브리핑 **[결정] (2026-12-05)**: 수집할 때는 판정하지 않는다. `blocklist` 도메인만 `exclude`, 나머지는 모두 `keep`(status `new`)으로 저장한다.
+  선수 매칭·후보 발견(5장)은 2장의 별도 `match` 작업이 `new` 기사를 골라 `matched`/`candidate`/`excluded`로 바꾼다.
+  - 이유: 수집을 먼저 켜서 7일 수집(14장)을 일찍 시작할 수 있고, 별칭 추가·후보 승인 뒤 다시 매칭하기 쉽다.
+  - 대가: 선수와 무관한 기사도 일단 저장된다 → `excluded` 기사는 14일 뒤 삭제 (12장).
 
 ### 3-3. 공통 모듈 계약 (두 서비스 스키마가 같아야 하는 컬럼)
 
