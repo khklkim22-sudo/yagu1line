@@ -1,7 +1,7 @@
 """명령줄 진입점: python -m klb <명령>
 
   python -m klb collect [--dry-run] [--feed-id N]
-  python -m klb match   [--dry-run] [--limit N]
+  python -m klb match   [--dry-run] [--limit N] [--recheck-excluded DAYS]
 """
 
 from __future__ import annotations
@@ -22,9 +22,11 @@ def main(argv: list[str] | None = None) -> int:
     p_collect.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 결과만 출력")
     p_collect.add_argument("--feed-id", type=int, help="이 피드만 수집 (수집 주기 무시)")
 
-    p_match = sub.add_parser("match", help="new 기사에서 추적 선수를 찾아 연결 (matched/excluded)")
+    p_match = sub.add_parser("match", help="new 기사에서 추적 선수를 찾아 연결하고 후보를 찾는다 (matched/candidate/excluded)")
     p_match.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 결과만 출력")
     p_match.add_argument("--limit", type=int, help="한 번에 처리할 기사 수 (기본 policy.MATCH_LIMIT)")
+    p_match.add_argument("--recheck-excluded", type=int, metavar="DAYS",
+                         help="new 대신 최근 DAYS일에 수집한 excluded 기사를 다시 본다 (별칭 추가·후보 승인 뒤 수동 실행)")
 
     args = parser.parse_args(argv)
 
@@ -33,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_collect(dry_run=args.dry_run, feed_id=args.feed_id)
     if args.command == "match":
         from klb.match_job import run_match
-        return run_match(dry_run=args.dry_run, limit=args.limit)
+        return run_match(dry_run=args.dry_run, limit=args.limit, recheck_days=args.recheck_excluded)
     return 2
 
 

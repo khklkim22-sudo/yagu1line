@@ -29,7 +29,7 @@
 
 ## 현재 단계
 - 0단계: 모노레포 전환 + newscore 추출 (야구한줄 동작은 그대로). **완료**, main 병합 (2026-12-04). 기준점은 `before-monorepo` 브랜치.
-- 진행: 코리안리거 1단계 (수집·선수 매칭·후보 발견). 1~7회차 완료 (5회차: 무료 다국어 검색 소스 없음 → 구단별 RSS·별칭 보강). **klb 수집 시작 2026-12-05 14:54 KST** → 7일 집계 중. Google 뉴스 RSS는 robots.txt 금지로 미사용 (TECH_SPEC 4-1). 다음: 8 후보·9 리포트, 7일 집계(12/12) 후 범위 재검토.
+- 진행: 코리안리거 1단계 (수집·선수 매칭·후보 발견). 1~8회차 완료 (5회차: 무료 다국어 검색 소스 없음 → 구단별 RSS·별칭 보강, 8회차: 후보 발견). **klb 수집 시작 2026-12-05 14:54 KST** → 7일 집계 중. Google 뉴스 RSS는 robots.txt 금지로 미사용 (TECH_SPEC 4-1). 다음: 9 리포트·100건 SQL, 7일 집계(12/12) 후 범위 재검토.
 - 야구한줄은 1단계 상태로 운영을 유지한다. 2단계(묶기·요약)와 웹은 요청이 있을 때만 한다.
 - 단계별 완료 기준은 `docs/klb/TECH_SPEC.md` 14장을 따른다.
 
@@ -39,7 +39,7 @@
 packages/newscore/   공통 Python 패키지 (서비스 로직을 넣지 않는다) — newscore/, tests/
 apps/yagu/batch/     야구한줄 수집 배치 — collector/, config/, tests/, requirements.txt
 apps/yagu/web/       야구한줄 웹 (아직 없음)
-apps/klb/batch/      코리안리거 배치 — klb/(collect, match), config/, tests/, requirements.txt (web/은 아직 없음)
+apps/klb/batch/      코리안리거 배치 — klb/(collect, match+후보), config/, tests/, requirements.txt (web/은 아직 없음)
 db/yagu/migrations/  야구한줄 마이그레이션 (001~007 적용됨)
 db/klb/migrations/   코리안리거 마이그레이션 (001~008 적용됨)
 docs/                공통 문서 (newscore-contract.md)

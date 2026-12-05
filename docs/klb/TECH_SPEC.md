@@ -251,6 +251,16 @@ SELECT * FROM eff
 
 정규식만으로 애매한 경우가 많으면(1단계에서 측정) 후보 문장을 LLM에 "이 문장의 한국 출신 선수 이름은?"으로 물어 보강한다. 비용이 들므로 1단계에서는 규칙만 쓴다. [검증]
 
+구현 (2026-12-05, 8회차): `apps/klb/batch/klb/candidates.py`(DB 없는 엔진), `match_job.py`가 매칭 없는 기사에 실행.
+- 단서는 문장 단위로 찾고, 단서 표현 자리는 가린 뒤 이름을 뽑는다 (대문자 단서 `Sud-Coréen`·`Südkoreaner`가 이름에 붙지 않게).
+- 영어·독일어 단어와 겹치는 성(`In, So, Do, Ma, Won, Sun, Song, Ban, Ok, Ha, Na, Ye, Je, Mo` + 구현 중 추가한 `Min`(독일어 'Min.' = 분)·`Um`)은 **하이픈 이름과 함께 나올 때만** 인정 (12/5 결정).
+- ②의 "영어 성의 한국계 선수"는 **혈통 단서(`Korean-born`, `of Korean descent`) 바로 앞뒤에 붙은 2~3단어 이름**만 성과 무관하게 올린다 (12/5 결정).
+- 일본어는 단서 문장의 가타카나 이름(`X・Y`).
+- `hint` = 단서 표현 · 매체 이름 · feed 번호만 (12/5 결정). 설명문 문장은 저장하지 않는다(저작권). 근거는 기사 링크로 본다.
+- 같은 기사를 다시 처리해도 `seen_count`는 한 번만 오른다(`candidate_article`에 처음 연결될 때만 +1). `rejected`·`approved` 이름은 연결하지 않는다.
+- 후보가 붙은 기사는 `candidate`, 매칭·후보 모두 없으면 `excluded`.
+- 재검사: `python -m klb match --recheck-excluded DAYS` — 최근 DAYS일 `excluded` 기사를 같은 규칙으로 다시 본다 (수동, 별칭 추가·후보 승인 뒤).
+
 ### 5-3. 별칭 표기 변형 규칙
 
 새 선수를 등록할 때 다음 변형을 자동 생성한다 (`tools/gen_seed.py`의 `name_variants`와 같은 규칙).
