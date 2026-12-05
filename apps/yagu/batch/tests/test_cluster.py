@@ -11,7 +11,7 @@ from processor.cluster import (OVERSEAS, Clusterer, JudgeCandidate, Story, artic
 from processor.similarity import TfidfModel, compile_cluster_rules
 
 RULES = compile_cluster_rules({
-    "window_hours": 24, "max_story_hours": 36, "anchor_titles": 3, "merge_threshold": 0.08, "merge_max_candidates": 8, "assign_threshold": 0.45, "ai_threshold": 0.08, "max_candidates": 8,
+    "window_hours": 24, "max_story_hours": 36, "anchor_titles": 3, "merge_threshold": 0.08, "merge_max_candidates": 8, "merge_by_team": False, "assign_threshold": 0.45, "ai_threshold": 0.08, "max_candidates": 8,
     "idf_days": 7, "llm_model": "claude-haiku-5-5", "llm_effort": "low", "llm_max_tokens": 2048,
 })
 T0 = datetime(2026, 12, 5, 0, 0, tzinfo=timezone.utc)
@@ -272,15 +272,17 @@ class FakeMergeJudge:
     def __call__(self, base, cands):
         self.calls.append((base.headline, [c.headline for c in cands]))
         want = self.same.get(base.headline, set())
-        return [i for i, c in enumerate(cands) if c.headline in want], 30, 5
+        return [i for i, c in enumerate(cands) if c.headline in want], "이유", 30, 5
 
 
-def test_합치기_후보는_구단_공유_또는_점수():
+def test_합치기_후보는_점수_기준_구단_공유는_스위치():
     a = story(1, [TITLES[0]], teams={"SSG"})
     b = story(2, [TITLES[4]], teams={"SSG"})            # 제목 점수는 낮지만 구단 공유
     c = story(3, [TITLES[1]])                          # 구단 없음, 점수 높음
     d = story(4, [TITLES[5]], teams={"HANWHA"})        # 둘 다 아님
-    keys = [o.key for _, o in Merger(RULES).candidates(a, [a, b, c, d])]
+    assert [o.key for _, o in Merger(RULES).candidates(a, [a, b, c, d])] == [3]   # 기본: 구단 공유만으로는 후보 아님
+    from dataclasses import replace
+    keys = [o.key for _, o in Merger(replace(RULES, merge_by_team=True)).candidates(a, [a, b, c, d])]
     assert set(keys) == {2, 3} and keys[0] == 3        # 점수 높은 순
 
 
@@ -291,18 +293,28 @@ def test_합치기_후보는_첫_기사_36시간_안():
     assert [o.key for _, o in Merger(RULES).candidates(a, [a, far, near])] == [3]
 
 
-def test_같은_소식은_한_묶음으로_기사_많은_사건에():
-    """A=B, B=C이면 A·B·C가 한 묶음. 남는 사건 = 기사 많은 쪽 (같으면 먼저 생긴 쪽)."""
+def test_전이로_묶지_않는다_한_사건은_한_묶음에만():
+    """A가 B를 고르면 A·B는 한 묶음이고, B는 다시 기준·후보가 되지 않는다 → B=C여도 C는 따로 (12/5 146건 사고 방지).
+    남는 사건 = 기사 많은 쪽 (같으면 먼저 생긴 쪽)."""
     a = story(1, [TITLES[0]])
     b = story(2, [TITLES[1], TITLES[2]], first_at=T0 + timedelta(hours=1))
     c = story(3, [TITLES[2]], first_at=T0 + timedelta(hours=2))
     judge = FakeMergeJudge({TITLES[0]: {TITLES[1]}, TITLES[1]: {TITLES[2]}})
     m = Merger(RULES, judge=judge)
     groups = m.plan([a, b, c], {1, 2, 3})
-    assert groups == [MergeGroup(2, (1, 3))]
-    assert (m.tokens_in, m.tokens_out) == (60, 10)     # 세 번째(c)는 이미 같은 묶음이라 묻지 않음
+    assert groups == [MergeGroup(2, (1,))]
+    assert [j.base_key for j in m.judgments] == [1] and m.judgments[0].picked_keys == (2,)
+    assert judge.calls[0][1] == [TITLES[1], TITLES[2]]   # a의 후보는 b·c, c는 고르지 않음
     merged = apply_merges([a, b, c], groups)
-    assert [s.key for s in merged] == [2] and len(merged[0].titles) == 4 and merged[0].first_at == T0
+    assert [s.key for s in merged] == [2, 3] and len(merged[0].titles) == 3 and merged[0].first_at == T0
+
+
+def test_한_사건이_여러_후보를_고르면_모두_한_묶음():
+    a = story(1, [TITLES[0]])
+    b = story(2, [TITLES[1]], first_at=T0 + timedelta(hours=1))
+    c = story(3, [TITLES[2]], first_at=T0 + timedelta(hours=2))
+    m = Merger(RULES, judge=FakeMergeJudge({TITLES[0]: {TITLES[1], TITLES[2]}}))
+    assert m.plan([a, b, c], {1, 2, 3}) == [MergeGroup(1, (2, 3))]
 
 
 def test_기사_수가_같으면_먼저_생긴_사건으로():
@@ -335,7 +347,7 @@ def test_합치기_질문():
 def test_합치기_판정기_번호_변환(text, expected):
     judge = make_llm_merge_judge(fake_client(text), RULES)
     cands = [JudgeCandidate("a", T0, ()), JudgeCandidate("b", T0, ())]
-    assert judge(JudgeCandidate("x", T0, ()), cands) == (expected, 50, 10)
+    assert judge(JudgeCandidate("x", T0, ()), cands) == (expected, "r", 50, 10)
 
 
 @pytest.mark.parametrize("text", ['{"matches": [3], "reason": "r"}', '{"matches": [0], "reason": "r"}',
@@ -344,3 +356,10 @@ def test_합치기_판정기_범위_밖은_오류(text):
     cands = [JudgeCandidate("a", T0, ()), JudgeCandidate("b", T0, ())]
     with pytest.raises(LlmError):
         make_llm_merge_judge(fake_client(text), RULES)(JudgeCandidate("x", T0, ()), cands)
+
+
+def test_합치기_답은_이유를_먼저_쓴다():
+    """구조화 출력은 속성 순서대로 쓴다 → 이유 먼저, 번호 나중 (12/5: 번호와 이유가 모순되던 문제)."""
+    from processor.cluster import MERGE_SCHEMA, MERGE_SYSTEM
+    assert list(MERGE_SCHEMA["properties"]) == ["reason", "matches"]
+    assert "여파" not in MERGE_SYSTEM            # 합치기에서는 해설·여파로 합치지 않는다 (12/5 사용자 결정)

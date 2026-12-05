@@ -529,6 +529,13 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
             print(f"  [합계 {total}건] {h} ({n}건)")
             for k in g.absorbed_keys:
                 print(f"      ← {before[k][0]} ({before[k][1]}건)")
+        print("\n■ 합치기 판정 (고른 것만, 기준 사건 → 고른 후보 / Claude 이유)")
+        for j in merger.judgments:
+            if j.picked_keys:
+                print(f"  {before[j.base_key][0]}  [후보 {len(j.candidate_keys)}개]")
+                for k in j.picked_keys:
+                    print(f"      → {before[k][0]}")
+                print(f"      이유: {j.reason}")
     if samples:
         print(f"\n■ 기사가 많은 사건 (상위 {samples}개{', 합친 뒤' if merge_groups else ''})")
         for s in multi[:samples]:

@@ -77,6 +77,7 @@ class ClusterRules:
     max_candidates: int        # AI 판정에 넘길 후보 사건 수
     merge_threshold: float     # 사건 합치기 후보: 전체 제목 간 최고 점수가 이 이상 (또는 구단 공유, 7회차)
     merge_max_candidates: int  # 사건 합치기 판정에 넘길 후보 사건 수
+    merge_by_team: bool        # 구단 태그만 같아도 합치기 후보로 볼지 (12/5 첫 시험 뒤 기본 false)
     idf_days: int              # IDF 계산에 쓰는 기간 (일)
     llm_model: str             # AI 판정·요약 모델 (newscore.llm에 넘김)
     llm_effort: str            # low / medium / high
@@ -95,6 +96,7 @@ def compile_cluster_rules(raw: dict | None) -> ClusterRules:
             max_candidates=int(raw["max_candidates"]),
             merge_threshold=float(raw["merge_threshold"]),
             merge_max_candidates=int(raw["merge_max_candidates"]),
+            merge_by_team=bool(raw["merge_by_team"]),
             idf_days=int(raw["idf_days"]),
             llm_model=str(raw["llm_model"]),
             llm_effort=str(raw["llm_effort"]),

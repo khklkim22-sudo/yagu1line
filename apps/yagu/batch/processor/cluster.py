@@ -229,14 +229,23 @@ def make_llm_judge(client, rules: ClusterRules) -> Judge:
 # 묶기가 끝난 뒤 같은 소식이 여러 사건으로 쪼개진 것을 합친다 (6회차 replay: 구자욱 SSG 이적 4개, 노시환 잔류 3개).
 # 이 파일은 메모리 안에서 "무엇을 합칠지"만 정한다. DB 반영은 8회차 (흡수된 사건은 status 'merged' + merged_into, 010 예정).
 
-# 합치기 판정기: (기준 사건, 후보 사건들) → (같은 소식인 후보 번호 0-based 목록, tokens_in, tokens_out)
-MergeJudge = Callable[[JudgeCandidate, list[JudgeCandidate]], tuple[list[int], int, int]]
+# 합치기 판정기: (기준 사건, 후보 사건들) → (같은 소식인 후보 번호 0-based 목록, 이유, tokens_in, tokens_out)
+MergeJudge = Callable[[JudgeCandidate, list[JudgeCandidate]], tuple[list[int], str, int, int]]
 
 
 @dataclass(frozen=True)
 class MergeGroup:
     target_key: int                   # 남는 사건 (기사 많은 쪽, 같으면 먼저 생긴 쪽)
     absorbed_keys: tuple[int, ...]    # 합쳐져 비는 사건들
+
+
+@dataclass(frozen=True)
+class MergeJudgment:
+    """합치기 판정 한 번의 기록 (검수용 출력)."""
+    base_key: int
+    candidate_keys: tuple[int, ...]
+    picked_keys: tuple[int, ...]
+    reason: str
 
 
 def full_score(a: Story, b: Story) -> float:
@@ -249,7 +258,12 @@ def merge_target(stories: list[Story]) -> Story:
 
 
 class Merger:
-    """사건끼리 비교해 합칠 묶음을 정한다 (메모리 안에서만)."""
+    """사건끼리 비교해 합칠 묶음을 정한다 (메모리 안에서만).
+
+    묶음 = 기준 사건 + 그 사건이 직접 고른 후보 (별 모양). 한 사건은 묶음 하나에만 들어간다:
+    이미 묶음에 들어간 사건은 다시 기준이 되지 않고 다른 사건의 후보도 되지 않는다.
+    12/5 첫 시험에서 A=B·B=C를 한 묶음으로 모았더니(전이) 잘못된 판정 하나가 큰 묶음끼리 이어 146건 사건이 생겨서 바꿨다.
+    """
 
     def __init__(self, rules: ClusterRules, judge: MergeJudge | None = None):
         self.rules = rules
@@ -258,16 +272,18 @@ class Merger:
         self.tokens_out = 0
         self.asked = 0             # 후보가 있어 판정한(또는 판정기가 없어 판정이 필요했던) 사건 수
         self.failed: list[str] = []
+        self.judgments: list[MergeJudgment] = []
 
     def candidates(self, story: Story, others: list[Story]) -> list[tuple[float, Story]]:
-        """합칠 후보: 첫 기사 시각 차이가 수명 안 + (구단 공유 또는 전체 제목 점수 >= merge_threshold). 점수 높은 순."""
+        """합칠 후보: 첫 기사 시각 차이가 수명 안 + 전체 제목 점수 >= merge_threshold
+        (merge_by_team이면 구단 공유도 후보). 점수 높은 순."""
         lifetime = timedelta(hours=self.rules.max_story_hours)
         out = []
         for o in others:
             if o.key == story.key or abs(o.first_at - story.first_at) > lifetime:
                 continue
             sc = full_score(story, o)
-            if (story.teams & o.teams) or sc >= self.rules.merge_threshold:
+            if sc >= self.rules.merge_threshold or (self.rules.merge_by_team and story.teams & o.teams):
                 out.append((sc, o))
         out.sort(key=lambda x: (-x[0], x[1].first_at, x[1].key))
         return out[: self.rules.merge_max_candidates]
@@ -275,41 +291,34 @@ class Merger:
     def plan(self, stories: list[Story], touched: set[int], progress: Callable[[int, int], None] | None = None,
              ) -> list[MergeGroup]:
         """touched(이번 실행에서 만들어지거나 기사가 붙은 사건)마다 후보를 판정해 합칠 묶음을 돌려준다."""
-        parent = {s.key: s.key for s in stories}
-
-        def find(k: int) -> int:
-            while parent[k] != k:
-                parent[k] = parent[parent[k]]
-                k = parent[k]
-            return k
-
+        grouped: set[int] = set()          # 이미 묶음에 들어간 사건 (기준·후보 모두 제외)
+        groups = []
         todo = sorted((s for s in stories if s.key in touched), key=lambda s: (s.first_at, s.key))
         for n, s in enumerate(todo, 1):
-            cands = [o for _, o in self.candidates(s, stories) if find(o.key) != find(s.key)]
-            if cands:
-                self.asked += 1
-                if self.judge is not None:
-                    try:
-                        picks, t_in, t_out = self.judge(s.judge_view(), [o.judge_view() for o in cands])
-                    except Exception as e:   # 판정 실패 → 이 사건은 합치지 않는다 (다음 실행에서 다시)
-                        self.failed.append(f"story {s.key}: {type(e).__name__}: {e}")
-                        picks, t_in, t_out = [], 0, 0
-                    self.tokens_in += t_in
-                    self.tokens_out += t_out
-                    for i in picks:
-                        parent[find(cands[i].key)] = find(s.key)
+            if s.key not in grouped:
+                cands = [o for _, o in self.candidates(s, stories) if o.key not in grouped]
+                if cands:
+                    self.asked += 1
+                    if self.judge is not None:
+                        try:
+                            picks, reason, t_in, t_out = self.judge(s.judge_view(), [o.judge_view() for o in cands])
+                        except Exception as e:   # 판정 실패 → 이 사건은 합치지 않는다 (다음 실행에서 다시)
+                            self.failed.append(f"story {s.key}: {type(e).__name__}: {e}")
+                            picks, reason, t_in, t_out = [], "", 0, 0
+                        self.tokens_in += t_in
+                        self.tokens_out += t_out
+                        picked = [cands[i] for i in picks]
+                        self.judgments.append(MergeJudgment(s.key, tuple(o.key for o in cands),
+                                                            tuple(o.key for o in picked), reason))
+                        if picked:
+                            members = [s, *picked]
+                            t = merge_target(members)
+                            absorbed = tuple(sorted((m.key for m in members if m.key != t.key),
+                                                    key=lambda k: (k < 0, abs(k))))
+                            groups.append(MergeGroup(t.key, absorbed))
+                            grouped.update(m.key for m in members)
             if progress:
                 progress(n, len(todo))
-
-        by_root: dict[int, list[Story]] = {}
-        for s in stories:
-            by_root.setdefault(find(s.key), []).append(s)
-        groups = []
-        for members in by_root.values():
-            if len(members) > 1:
-                t = merge_target(members)
-                absorbed = tuple(sorted((m.key for m in members if m.key != t.key), key=lambda k: (k < 0, abs(k))))
-                groups.append(MergeGroup(t.key, absorbed))
         groups.sort(key=lambda g: g.target_key)
         return groups
 
@@ -339,16 +348,21 @@ MERGE_SYSTEM = (
     "- 전망·루머·관심 기사와 공식 발표·확정 기사 (예: 'FA 200억설'과 '8년 308억 계약 확정')\n"
     "- 같은 선수라도 다른 날, 다른 행사 (예: 서로 다른 시상식)\n"
     "- 같은 행사라도 다른 선수의 수상·사진·인터뷰\n"
-    "같은 소식으로 보는 경우: 같은 발표·계약·경기를 다른 표현으로 쓴 기사, 그 소식의 반응·뒷이야기·해설·여파 기사.\n"
-    "같은 소식인 후보가 없으면 matches를 빈 배열로 한다. 이유는 한국어 한 문장."
+    "- 같은 흐름·맥락·주제(예: FA 시장, 포스팅 도전, 결혼 소식)이거나 같은 선수·구단이라는 것만으로는 같은 소식이 아니다\n"
+    "같은 소식으로 보는 경우: 같은 발표·계약·경기·행사 장면을 다른 매체가 다른 표현으로 쓴 기사뿐이다.\n"
+    "먼저 reason에 후보마다 같은지 다른지를 짧게 따지고, 그 결론과 똑같이 matches를 채운다. "
+    "같은 소식인 후보가 없으면 matches를 빈 배열로 한다. reason은 한국어."
 )
+# 12/5 7회차: 사건 합치기에서는 '반응·해설·여파' 조항을 뺐다 (사용자 결정 — 기사를 사건에 붙이는 JUDGE_SYSTEM의 결정 ④와 별개).
+# 첫 두 시험에서 Claude가 "같은 흐름·맥락"이라며 다른 소식을 합쳤다.
+# reason을 matches보다 앞에 둔다: 구조화 출력은 속성 순서대로 쓰므로, 번호를 먼저 정하고 이유가 모순되던 문제(12/5)를 막는다.
 MERGE_SCHEMA = {
     "type": "object",
     "properties": {
-        "matches": {"type": "array", "items": {"type": "integer"}},   # 1~N = 후보 번호
         "reason": {"type": "string"},
+        "matches": {"type": "array", "items": {"type": "integer"}},   # 1~N = 후보 번호
     },
-    "required": ["matches", "reason"],
+    "required": ["reason", "matches"],
     "additionalProperties": False,
 }
 
@@ -373,13 +387,13 @@ def make_llm_merge_judge(client, rules: ClusterRules) -> MergeJudge:
     """newscore.llm으로 Claude에 묻는 합치기 판정기."""
     from newscore.llm import LlmError, ask_json
 
-    def judge(base: JudgeCandidate, candidates: list[JudgeCandidate]) -> tuple[list[int], int, int]:
+    def judge(base: JudgeCandidate, candidates: list[JudgeCandidate]) -> tuple[list[int], str, int, int]:
         r = ask_json(client, model=rules.llm_model, system=MERGE_SYSTEM, user=merge_prompt(base, candidates),
                      schema=MERGE_SCHEMA, max_tokens=rules.llm_max_tokens, effort=rules.llm_effort)
         matches = r.data.get("matches")
         if not isinstance(matches, list) or not all(
                 isinstance(m, int) and not isinstance(m, bool) and 1 <= m <= len(candidates) for m in matches):
             raise LlmError(f"matches 값이 범위 밖: {matches!r} (후보 {len(candidates)}개)")
-        return sorted({m - 1 for m in matches}), r.tokens_in, r.tokens_out
+        return sorted({m - 1 for m in matches}), str(r.data.get("reason", "")), r.tokens_in, r.tokens_out
 
     return judge

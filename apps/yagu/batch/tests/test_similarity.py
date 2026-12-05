@@ -74,11 +74,12 @@ def test_설정_파일을_읽는다():
     assert r.window_hours == 24 and r.idf_days == 7 and r.max_candidates == 8
     assert r.max_story_hours == 36 and r.anchor_titles == 3   # 12/5 6회차 사용자 승인
     assert r.merge_threshold == 0.08 and r.merge_max_candidates == 8   # 12/5 7회차 사용자 승인
+    assert r.merge_by_team is False                                       # 12/5 첫 시험 실패 뒤
     assert r.llm_model == "claude-haiku-5-5"          # 12/3 사용자 결정
     assert r.llm_effort == "low" and r.llm_max_tokens > 0
 
 
-VALID = {"window_hours": 24, "max_story_hours": 36, "anchor_titles": 3, "merge_threshold": 0.08, "merge_max_candidates": 8, "assign_threshold": 0.45, "ai_threshold": 0.08, "max_candidates": 8,
+VALID = {"window_hours": 24, "max_story_hours": 36, "anchor_titles": 3, "merge_threshold": 0.08, "merge_max_candidates": 8, "merge_by_team": False, "assign_threshold": 0.45, "ai_threshold": 0.08, "max_candidates": 8,
          "idf_days": 7, "llm_model": "claude-haiku-5-5", "llm_effort": "low", "llm_max_tokens": 2048}
 
 
