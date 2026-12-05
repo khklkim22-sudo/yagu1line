@@ -1,8 +1,11 @@
 """사건 묶기 판정 (2단계 4회차). DB 없이 동작하는 부분만 둔다 — DB 읽기·쓰기는 processor/store.py.
 
 흐름 (config/cluster_rules.yaml, 12/3 계획):
-  기사를 발행 순서로 하나씩 본다. 후보 사건 = 마지막 기사와의 시간 차이가 window_hours 안인 사건.
-  사건 점수 = 그 사건에 속한 기사 제목들과의 TF-IDF 코사인 중 최고값.
+  기사를 발행 순서로 하나씩 본다. 후보 사건 = 마지막 기사와의 시간 차이가 window_hours 안이고
+  첫 기사에서 max_story_hours가 지나지 않은 사건 (6회차: 사건 수명 상한).
+  사건 점수 = 그 사건의 처음 anchor_titles개 기사 제목과의 TF-IDF 코사인 중 최고값
+  (6회차: 나중에 붙은 기사가 다음 기사를 끌어들이는 사슬을 막는다).
+  Claude 판정에는 후보마다 대표 제목·첫 기사 시각·최근 제목을 넘긴다 (6회차: 사건의 원래 주제를 알게).
     점수 >= assign_threshold                → 그 사건에 바로 붙인다 (assign)
     ai_threshold <= 점수 < assign_threshold → 상위 max_candidates개 사건을 판정기(Claude)에 묻는다 (ai_assign / ai_new)
     점수 < ai_threshold                     → 새 사건 (new)
@@ -17,16 +20,26 @@ overseas_team_id(99)로 표시한다 (12/5 사용자 결정, db/yagu/migrations/
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from processor.similarity import ClusterRules, TfidfModel, Vector, cosine
 from processor.tagging import TagRules, tag_title
 
-# 판정기: (새 기사 제목, 후보 사건들의 제목 목록) → (고른 후보 번호 0-based 또는 None, tokens_in, tokens_out)
-Judge = Callable[[str, list[list[str]]], tuple[int | None, int, int]]
+KST = timezone(timedelta(hours=9))
+RECENT_PER_CANDIDATE = 2     # 판정 질문에 대표 제목과 함께 넣는 최근 제목 수 (6회차: 3 → 대표 + 최근 2)
 
-TITLES_PER_CANDIDATE = 3     # 판정 질문에 넣는 사건당 제목 수 (최근 것부터)
+
+@dataclass(frozen=True)
+class JudgeCandidate:
+    """판정 질문에 넣는 후보 사건 한 개."""
+    headline: str                # 대표 제목 (첫 기사)
+    first_at: datetime           # 첫 기사 발행 시각
+    recent: tuple[str, ...]      # 대표 제목을 뺀 최근 제목 (최근 것부터)
+
+
+# 판정기: (새 기사 제목, 새 기사 발행 시각, 후보 사건들) → (고른 후보 번호 0-based 또는 None, tokens_in, tokens_out)
+Judge = Callable[[str, datetime, list[JudgeCandidate]], tuple[int | None, int, int]]
 
 
 @dataclass
@@ -49,8 +62,13 @@ class Story:
         self.first_at = min(self.first_at, published_at)
         self.last_at = max(self.last_at, published_at)
 
-    def score(self, vector: Vector) -> float:
-        return max((cosine(vector, v) for v in self.vectors), default=0.0)
+    def score(self, vector: Vector, anchor: int) -> float:
+        """처음 anchor개 기사 제목과의 최고 점수. titles·vectors는 발행 순이다 (store.load_window_stories도 발행 순)."""
+        return max((cosine(vector, v) for v in self.vectors[:anchor]), default=0.0)
+
+    def judge_view(self) -> JudgeCandidate:
+        recent = tuple(self.titles[1:][-RECENT_PER_CANDIDATE:][::-1])
+        return JudgeCandidate(self.headline, self.first_at, recent)
 
 
 @dataclass(frozen=True)
@@ -95,12 +113,13 @@ class Clusterer:
         self._next_key = -1
 
     def candidates(self, vector: Vector, published_at: datetime) -> list[tuple[float, Story]]:
-        """시간창 안의 사건을 점수 높은 순으로 (점수 0 제외)."""
+        """시간창·수명 안의 사건을 점수 높은 순으로 (점수 0 제외)."""
         window = timedelta(hours=self.rules.window_hours)
+        lifetime = timedelta(hours=self.rules.max_story_hours)
         scored = []
         for s in self.stories:
-            if abs(published_at - s.last_at) <= window:
-                sc = s.score(vector)
+            if abs(published_at - s.last_at) <= window and published_at - s.first_at <= lifetime:
+                sc = s.score(vector, self.rules.anchor_titles)
                 if sc > 0:
                     scored.append((sc, s))
         scored.sort(key=lambda x: (-x[0], x[1].key))
@@ -135,7 +154,7 @@ class Clusterer:
                 s = self._new_story(article_id, title, vector, published_at)
                 return attach(s, "ai_needed")
             try:
-                choice, t_in, t_out = self.judge(title, [s.titles[-TITLES_PER_CANDIDATE:][::-1] for s in ai_cands])
+                choice, t_in, t_out = self.judge(title, published_at, [s.judge_view() for s in ai_cands])
             except Exception as e:   # 판정 실패 → 묶지 않고 다음 실행에서 다시
                 return Decision(article_id, "pending", None, best, teams, f"{type(e).__name__}: {e}")
             self.tokens_in += t_in
@@ -153,8 +172,16 @@ class Clusterer:
 
 JUDGE_SYSTEM = (
     "너는 KBO 야구 뉴스 편집자다. 새 기사 제목이 후보 사건 중 어느 것과 같은 소식"
-    "(같은 사건·계약·발표·경기·행사)을 다루는지 고른다. 같은 선수나 구단이 나와도 다른 소식이면 고르지 않는다. "
-    "제목에 있는 사실만 보고 판단한다. 맞는 사건이 없으면 match를 0으로 한다. 이유는 한국어 한 문장."
+    "(같은 사건·계약·발표·경기·행사)을 다루는지 고른다. 사건의 주제는 대표 제목으로 판단하고, "
+    "최근 제목은 참고만 한다. 제목에 있는 사실만 보고 판단한다.\n"
+    "다른 소식으로 보는 경우:\n"
+    "- 같은 선수나 구단이 나와도 다른 일 (예: 같은 선수의 다른 계약·다른 경기)\n"
+    "- 전망·루머·관심 기사와 공식 발표·확정 기사 (예: 'FA 200억설'과 '8년 308억 계약 확정')\n"
+    "- 같은 선수라도 다른 날, 다른 행사 (예: 서로 다른 시상식)\n"
+    "- 같은 행사라도 다른 선수의 수상·사진·인터뷰\n"
+    "같은 소식으로 보는 경우: 그 소식의 반응·뒷이야기·해설·여파 기사 "
+    "(예: '노시환 잔류 확정'에 '노시환 잔류로 FA 시장 변화').\n"
+    "맞는 사건이 없으면 match를 0으로 한다. 이유는 한국어 한 문장."
 )
 JUDGE_SCHEMA = {
     "type": "object",
@@ -167,10 +194,16 @@ JUDGE_SCHEMA = {
 }
 
 
-def judge_prompt(title: str, candidates: list[list[str]]) -> str:
-    lines = [f"새 기사: {title}", "", "후보 사건 (사건마다 이미 묶인 기사 제목):"]
-    for n, titles in enumerate(candidates, 1):
-        lines.append(f"{n}. " + " / ".join(titles))
+def _kst(at: datetime) -> str:
+    return f"{at.astimezone(KST):%m-%d %H:%M}"
+
+
+def judge_prompt(title: str, published_at: datetime, candidates: list[JudgeCandidate]) -> str:
+    lines = [f"새 기사 ({_kst(published_at)} KST): {title}", "", "후보 사건:"]
+    for n, c in enumerate(candidates, 1):
+        lines.append(f"{n}. 대표 제목 ({_kst(c.first_at)} KST): {c.headline}")
+        if c.recent:
+            lines.append("   최근 제목: " + " / ".join(c.recent))
     lines += ["", "새 기사와 같은 소식인 후보 번호를 고르고, 없으면 0."]
     return "\n".join(lines)
 
@@ -179,8 +212,9 @@ def make_llm_judge(client, rules: ClusterRules) -> Judge:
     """newscore.llm으로 Claude에 묻는 판정기."""
     from newscore.llm import LlmError, ask_json
 
-    def judge(title: str, candidates: list[list[str]]) -> tuple[int | None, int, int]:
-        r = ask_json(client, model=rules.llm_model, system=JUDGE_SYSTEM, user=judge_prompt(title, candidates),
+    def judge(title: str, published_at: datetime, candidates: list[JudgeCandidate]) -> tuple[int | None, int, int]:
+        r = ask_json(client, model=rules.llm_model, system=JUDGE_SYSTEM,
+                     user=judge_prompt(title, published_at, candidates),
                      schema=JUDGE_SCHEMA, max_tokens=rules.llm_max_tokens, effort=rules.llm_effort)
         match = r.data.get("match")
         if not isinstance(match, int) or isinstance(match, bool) or not 0 <= match <= len(candidates):

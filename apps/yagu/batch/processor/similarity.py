@@ -70,6 +70,8 @@ def cosine(a: Vector, b: Vector) -> float:
 @dataclass(frozen=True)
 class ClusterRules:
     window_hours: float        # 후보 사건: last_at이 이 시간 안
+    max_story_hours: float     # 후보 사건: first_at이 이 시간 안 (사건 수명 상한, 6회차)
+    anchor_titles: int         # 사건 점수 = 처음 N개 기사 제목과의 최고값 (사슬 방지, 6회차)
     assign_threshold: float    # 이 점수 이상이면 바로 그 사건에 붙인다
     ai_threshold: float        # 이 점수 이상 ~ assign 미만이면 AI 판정 후보
     max_candidates: int        # AI 판정에 넘길 후보 사건 수
@@ -84,6 +86,8 @@ def compile_cluster_rules(raw: dict | None) -> ClusterRules:
     try:
         rules = ClusterRules(
             window_hours=float(raw["window_hours"]),
+            max_story_hours=float(raw["max_story_hours"]),
+            anchor_titles=int(raw["anchor_titles"]),
             assign_threshold=float(raw["assign_threshold"]),
             ai_threshold=float(raw["ai_threshold"]),
             max_candidates=int(raw["max_candidates"]),
@@ -98,6 +102,8 @@ def compile_cluster_rules(raw: dict | None) -> ClusterRules:
         raise ValueError("0 < ai_threshold < assign_threshold <= 1 이어야 합니다")
     if rules.window_hours <= 0 or rules.max_candidates <= 0 or rules.idf_days <= 0 or rules.llm_max_tokens <= 0:
         raise ValueError("window_hours·max_candidates·idf_days·llm_max_tokens는 0보다 커야 합니다")
+    if rules.anchor_titles <= 0 or rules.max_story_hours < rules.window_hours:
+        raise ValueError("anchor_titles는 0보다 크고, max_story_hours는 window_hours 이상이어야 합니다")
     if rules.llm_effort not in ("low", "medium", "high", "xhigh", "max"):
         raise ValueError(f"llm_effort 값이 잘못됐습니다: {rules.llm_effort!r}")
     return rules

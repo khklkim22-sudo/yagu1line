@@ -72,11 +72,12 @@ def test_설정_파일을_읽는다():
     r = load_cluster_rules()
     assert 0 < r.ai_threshold < r.assign_threshold <= 1
     assert r.window_hours == 24 and r.idf_days == 7 and r.max_candidates == 8
+    assert r.max_story_hours == 36 and r.anchor_titles == 3   # 12/5 6회차 사용자 승인
     assert r.llm_model == "claude-haiku-5-5"          # 12/3 사용자 결정
     assert r.llm_effort == "low" and r.llm_max_tokens > 0
 
 
-VALID = {"window_hours": 24, "assign_threshold": 0.45, "ai_threshold": 0.08, "max_candidates": 8,
+VALID = {"window_hours": 24, "max_story_hours": 36, "anchor_titles": 3, "assign_threshold": 0.45, "ai_threshold": 0.08, "max_candidates": 8,
          "idf_days": 7, "llm_model": "claude-haiku-5-5", "llm_effort": "low", "llm_max_tokens": 2048}
 
 
@@ -87,6 +88,8 @@ def test_올바른_규칙():
 @pytest.mark.parametrize("change", [
     {"assign_threshold": 0.3, "ai_threshold": 0.5},     # AI 기준이 바로 묶기보다 높음
     {"window_hours": 0},
+    {"anchor_titles": 0},
+    {"max_story_hours": 12},                           # 사건 수명이 시간창보다 짧음
     {"llm_max_tokens": 0},
     {"llm_effort": "fast"},
 ])

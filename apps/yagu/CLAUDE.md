@@ -22,7 +22,13 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
     검수 명령 `cluster-report` 추가. `--limit 20` 측정(batch_run 473): 기사당 1.7초(Claude 평균 1.5초), 재시도·재연결 0.
     검수 결과: 사건이 줄줄이 이어져 커진다(구자욱 FA 전망 + 이적 확정, 서로 다른 김도영 시상식들, 스쿠발→메츠 영입 흐름).
     판정 질문에 최근 제목 3개만 넣어 사건의 원래 주제를 모름, 대표 제목 = 첫 기사. 남은 new 275건.
-  - 다음: 6회차 묶기 규칙 조정 (질문에 대표 제목, 점수·시간창 기준) → 이미 묶인 320건을 다시 묶을지 결정
+  - 6회차 묶기 규칙 조정 (12/5 승인): 점수 = 사건의 처음 3개 기사와의 최고값(`anchor_titles`), 사건 수명 36시간(`max_story_hours`),
+    판정 질문 = 대표 제목·첫 기사 시각·최근 2개 + 다른 소식 기준(전망↔확정, 다른 날·행사, 같은 행사 다른 선수), 해설·여파는 원래 소식에.
+    비교 도구 `cluster --dry-run [--ai] --replay 시작일 종료일` (기간 기사를 상태와 상관없이 처음부터, DB 읽기만).
+    replay --ai 12/1~12/3(286건, Claude 212회, 6분): 사슬로 커지던 사건은 갈라짐(구자욱 전망↔확정, 김도영 시상식별, 직장폐쇄).
+    대신 **같은 소식이 여러 사건으로 쪼개짐** (구자욱 SSG 이적 4개, 노시환 잔류 3개). 같은 행사 다른 선수 사진은 바로 묶기로 여전히 한 사건.
+  - 다음: 7회차 사건 합치기(묶기 뒤 같은 구단·선수의 최근 사건끼리 대표 제목을 Claude에 물어 합침) →
+    8회차 이미 묶인 320건 되돌리기(사용자가 SQL Editor에서 실행할 tools/ SQL) → 새 규칙으로 다시 묶기 → 남은 기사 실행
   - 유료 API 호출은 사용자 확인 후에만 한다 (`llm-check`도 `--send`를 줄 때만 호출).
   - **베타까지는 동작 여부만 확인하고 토큰 상한은 만들지 않는다** (2026-12-05 사용자 결정, 베타 테스트 이후 검토).
   - 인증: 로컬은 `ant auth login`(권장) 또는 `.env`의 `ANTHROPIC_API_KEY`. Actions는 8회차에 Secret `ANTHROPIC_API_KEY`.
@@ -103,6 +109,7 @@ python -m processor llm-check [--send]            # Claude 연결 확인 (--send
 python -m processor cluster --dry-run [--ai] [--limit N]   # 묶기 결과만 출력 (DB 읽기만, --ai면 Claude 판정 호출)
 python -m processor cluster [--limit N]           # 실제 묶기 (운영 DB 쓰기 + Claude 판정, 사용자 확인 후)
 python -m processor cluster-report [--min N] [--limit N] [--story ID ...]  # 묶인 사건의 기사 제목 (검수용, DB 읽기만)
+python -m processor cluster --dry-run [--ai] --replay 2026-12-01 2026-12-03   # 그 기간을 처음부터 다시 묶어 보기 (규칙 비교, DB 읽기만)
 ```
 - 자동 수집: `.github/workflows/collect.yml` (매시 7·22·37·52분 + 수동 실행, Secret `DATABASE_URL`).
   - 실행 요청은 Supabase pg_cron이 한다 (006). GitHub schedule은 거의 실행되지 않아 백업으로만 둔다.

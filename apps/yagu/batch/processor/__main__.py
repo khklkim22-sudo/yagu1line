@@ -13,6 +13,8 @@
       저장 중 DB 연결이 끊기면 새로 연결해 한 번 다시 저장하고, 실패로 끝나면 batch_run을 failed로 닫는다 (5회차).
   python -m processor cluster-report [--min N] [--limit N] [--story ID ...]
       묶인 사건과 소속 기사 제목 (검수용, DB 읽기만).
+  python -m processor cluster --dry-run [--ai] --replay 2026-12-01 2026-12-03
+      그 기간(KST) 기사를 상태와 상관없이 기존 사건 없이 처음부터 다시 묶어 본다 (규칙 비교용, DB 읽기만, 6회차).
 """
 
 from __future__ import annotations
@@ -281,10 +283,10 @@ class TimedJudge:
         self.seconds = 0.0
         self.max_seconds = 0.0
 
-    def __call__(self, title, candidates):
+    def __call__(self, *args):
         start = self.clock()
         try:
-            return self.judge(title, candidates)
+            return self.judge(*args)
         finally:
             took = self.clock() - start
             self.calls += 1
@@ -359,7 +361,9 @@ def _finish_failed(saver: Saver, schema: str, run_id: int, saved: int, error: Ex
                   "SQL Editor에서 직접 닫아 주세요.")
 
 
-def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int) -> int:
+def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int,
+                    replay: tuple[str, str] | None = None) -> int:
+    """replay=(시작일, 종료일) KST: 그 기간 기사를 상태와 상관없이 기존 사건 없이 처음부터 다시 묶어 본다 (dry-run 전용)."""
     from datetime import datetime as _dt
 
     from newscore import batchlog
@@ -395,12 +399,16 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
         if not dry_run and OVERSEAS not in team_ids:
             print("team에 OVERSEAS(해외야구) 행이 없습니다. db/yagu/migrations/009를 먼저 적용하세요.")
             return 1
-        articles = store.load_new_articles(conn, schema, limit)
+        if replay:
+            start, end = (_dt.strptime(d, "%Y-%m-%d").replace(tzinfo=KST) for d in replay)
+            articles = store.load_articles_between(conn, schema, start, end + timedelta(days=1), limit)
+        else:
+            articles = store.load_new_articles(conn, schema, limit)
         if not articles:
-            print("묶을 기사(status new)가 없습니다.")
+            print("묶을 기사가 없습니다." if replay else "묶을 기사(status new)가 없습니다.")
             return 0
         window = timedelta(hours=rules.window_hours)
-        stories = store.load_window_stories(conn, schema, articles[0][2] - window)
+        stories = [] if replay else store.load_window_stories(conn, schema, articles[0][2] - window)
         idf_rows = dict(store.load_idf_titles(conn, schema, rules.idf_days))
         idf_rows.update({a[0]: a[1] for a in articles})
         model = TfidfModel(idf_rows.values())
@@ -461,7 +469,8 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
     # --- 결과 출력 ---
     counts = Counter(d.action for d in decisions)
     span = f"{articles[0][2].astimezone(KST):%m-%d %H:%M} ~ {articles[-1][2].astimezone(KST):%m-%d %H:%M} KST"
-    print(f"{'[dry-run] ' if dry_run else ''}기사 {len(articles)}건 ({span}), 기존 사건 {len(stories)}개, "
+    print(f"{'[dry-run] ' if dry_run else ''}{'[다시 묶기 시험] ' if replay else ''}"
+          f"기사 {len(articles)}건 ({span}), 기존 사건 {len(stories)}개, "
           f"Claude 판정 {'사용' if use_ai else '안 함'}")
     for action in _ACTION_KO:
         if counts[action]:
@@ -483,10 +492,11 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
         for s in multi[:samples]:
             teams = ",".join(sorted(s.teams)) or "-"
             print(f"  [{len(s.titles)}건 · {teams}] {s.headline}")
-            for t in s.titles[1:5]:
+            shown = s.titles[1:] if replay else s.titles[1:5]     # 다시 묶기 시험은 검수용이라 전부
+            for t in shown:
                 print(f"      · {t}")
-            if len(s.titles) > 5:
-                print(f"      · … 외 {len(s.titles) - 5}건")
+            if len(s.titles) - 1 > len(shown):
+                print(f"      · … 외 {len(s.titles) - 1 - len(shown)}건")
         ai = [d for d in decisions if d.action in ("ai_assign", "ai_new")]
         if ai:
             titles = {a[0]: a[1] for a in articles}
@@ -545,6 +555,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ai", action="store_true", help="dry-run에서도 애매한 기사를 Claude에 묻는다 (소액 과금)")
     p.add_argument("--limit", type=int, help="이번에 처리할 기사 수 (발행 순, 기본: 전부)")
     p.add_argument("--samples", type=int, default=10, help="보여 줄 사건·판정 표본 수 (기본 10, 0이면 생략)")
+    p.add_argument("--replay", nargs=2, metavar=("YYYY-MM-DD", "YYYY-MM-DD"),
+                   help="(--dry-run 전용) 이 기간(KST, 양끝 포함) 기사를 상태와 상관없이 처음부터 다시 묶어 본다")
     p = sub.add_parser("cluster-report", help="묶인 사건의 소속 기사 제목 (검수용, DB 읽기만)")
     p.add_argument("--min", type=int, default=5, help="기사 수가 이 이상인 사건만 (기본 5)")
     p.add_argument("--limit", type=int, default=10, help="보여 줄 사건 수, 기사 많은 순 (기본 10)")
@@ -553,7 +565,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "cluster-report":
         return cluster_report(args.min, args.limit, args.story)
     if args.command == "cluster":
-        return cluster_command(args.dry_run, args.ai, args.limit, args.samples)
+        if args.replay and not args.dry_run:
+            parser.error("--replay는 --dry-run과 함께만 쓸 수 있습니다 (DB에 쓰지 않는 시험)")
+        return cluster_command(args.dry_run, args.ai, args.limit, args.samples, args.replay)
     if args.command == "llm-check":
         return llm_check(args.send)
     if args.command == "tag-report":

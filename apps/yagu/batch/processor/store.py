@@ -36,6 +36,20 @@ def load_new_articles(conn, schema: str, limit: int | None) -> list[tuple[int, s
     ).fetchall()
 
 
+def load_articles_between(conn, schema: str, start: datetime, end: datetime,
+                          limit: int | None) -> list[tuple[int, str, datetime]]:
+    """다시 묶기 시험용 (cluster --dry-run --replay): 기간 [start, end) 기사, 상태와 상관없이 발행 순."""
+    return conn.execute(
+        sql.SQL("""
+            select article_id, title, published_at from {}
+             where published_at >= %s and published_at < %s
+             order by published_at, article_id
+             limit %s
+        """).format(table(schema, "article")),
+        (start, end, limit),
+    ).fetchall()
+
+
 def load_idf_titles(conn, schema: str, days: int) -> list[tuple[int, str]]:
     return conn.execute(
         sql.SQL("select article_id, title from {} where published_at >= now() - make_interval(days => %s)")

@@ -6,12 +6,12 @@ from types import SimpleNamespace
 import pytest
 
 from newscore.llm import LlmError
-from processor.cluster import (OVERSEAS, Clusterer, Story, article_teams, judge_prompt,
+from processor.cluster import (OVERSEAS, Clusterer, JudgeCandidate, Story, article_teams, judge_prompt,
                                make_llm_judge)
 from processor.similarity import TfidfModel, compile_cluster_rules
 
 RULES = compile_cluster_rules({
-    "window_hours": 24, "assign_threshold": 0.45, "ai_threshold": 0.08, "max_candidates": 8,
+    "window_hours": 24, "max_story_hours": 36, "anchor_titles": 3, "assign_threshold": 0.45, "ai_threshold": 0.08, "max_candidates": 8,
     "idf_days": 7, "llm_model": "claude-haiku-5-5", "llm_effort": "low", "llm_max_tokens": 2048,
 })
 T0 = datetime(2026, 12, 5, 0, 0, tzinfo=timezone.utc)
@@ -31,8 +31,8 @@ class FakeJudge:
     def __init__(self, answer=None, error=None):
         self.answer, self.error, self.calls = answer, error, []
 
-    def __call__(self, title, candidates):
-        self.calls.append((title, candidates))
+    def __call__(self, title, published_at, candidates):
+        self.calls.append((title, published_at, candidates))
         if self.error:
             raise self.error
         return self.answer, 100, 20
@@ -68,7 +68,7 @@ def ai_band_clusterer(judge):
     c = Clusterer(RULES, MODEL, judge=judge)
     c.process(1, TITLES[0], T0)
     vec = MODEL.vector(TITLES[2])
-    score = c.stories[0].score(vec)
+    score = c.stories[0].score(vec, RULES.anchor_titles)
     assert RULES.ai_threshold <= score < RULES.assign_threshold, score
     return c
 
@@ -78,7 +78,7 @@ def test_AI가_같은_사건이라고_하면_붙인다():
     c = ai_band_clusterer(judge)
     d = c.process(2, TITLES[2], T0 + timedelta(hours=2))
     assert d.action == "ai_assign" and d.story_key == c.stories[0].key
-    assert judge.calls[0] == (TITLES[2], [[TITLES[0]]])
+    assert judge.calls[0] == (TITLES[2], T0 + timedelta(hours=2), [JudgeCandidate(TITLES[0], T0, ())])
     assert (c.tokens_in, c.tokens_out) == (100, 20)
 
 
@@ -115,9 +115,41 @@ def test_해외야구_태그():
     assert article_teams("[포토] 힘찬 피칭") == ()
 
 
-def test_판정_질문():
-    p = judge_prompt("새 제목", [["가", "나"], ["다"]])
-    assert "새 기사: 새 제목" in p and "1. 가 / 나" in p and "2. 다" in p
+def test_판정_질문에_대표_제목과_시각():
+    cands = [JudgeCandidate("대표가", T0, ("최근나", "최근다")), JudgeCandidate("대표라", T0 + timedelta(hours=1), ())]
+    p = judge_prompt("새 제목", T0 + timedelta(hours=2), cands)
+    assert "새 기사 (12-05 11:00 KST): 새 제목" in p
+    assert "1. 대표 제목 (12-05 09:00 KST): 대표가" in p and "   최근 제목: 최근나 / 최근다" in p
+    assert "2. 대표 제목 (12-05 10:00 KST): 대표라" in p and p.count("최근 제목") == 1
+
+
+def test_판정용_사건_요약은_대표와_최근_2개():
+    s = Story(key=1, headline="첫", rep_article_id=1, first_at=T0, last_at=T0, titles=["첫", "둘", "셋", "넷"])
+    assert s.judge_view() == JudgeCandidate("첫", T0, ("넷", "셋"))
+    one = Story(key=2, headline="첫", rep_article_id=1, first_at=T0, last_at=T0, titles=["첫"])
+    assert one.judge_view().recent == ()
+
+
+def test_점수는_처음_N개_기사로만_계산한다():
+    """나중에 붙은 기사(4번째)와 똑같은 제목이 와도 사슬로 붙지 않는다 (6회차)."""
+    titles = [TITLES[0], TITLES[1], TITLES[2], TITLES[4]]
+    s = Story(key=1, headline=titles[0], rep_article_id=1, first_at=T0, last_at=T0,
+              titles=titles, vectors=[MODEL.vector(x) for x in titles])
+    v = MODEL.vector(TITLES[4])
+    assert s.score(v, 4) == pytest.approx(1.0)
+    assert s.score(v, 3) < RULES.ai_threshold
+
+
+def test_첫_기사에서_수명이_지나면_후보가_아니다():
+    """마지막 기사는 시간창 안이어도, 첫 기사에서 max_story_hours(36)가 지나면 새 사건 (6회차)."""
+    s = Story(key=1, headline=TITLES[0], rep_article_id=1, first_at=T0, last_at=T0 + timedelta(hours=30),
+              titles=[TITLES[0]], vectors=[MODEL.vector(TITLES[0])])
+    c = Clusterer(RULES, MODEL, [s])
+    assert c.process(2, TITLES[1], T0 + timedelta(hours=35)).action == "assign"
+    c2 = Clusterer(RULES, MODEL, [Story(key=1, headline=TITLES[0], rep_article_id=1, first_at=T0,
+                                       last_at=T0 + timedelta(hours=30), titles=[TITLES[0]],
+                                       vectors=[MODEL.vector(TITLES[0])])])
+    assert c2.process(2, TITLES[1], T0 + timedelta(hours=37)).action == "new"
 
 
 # --- Claude 판정기 (가짜 클라이언트) ---------------------------------------------
@@ -132,14 +164,14 @@ def fake_client(text):
 @pytest.mark.parametrize("text, expected", [('{"match": 2, "reason": "r"}', 1), ('{"match": 0, "reason": "r"}', None)])
 def test_판정기_번호_변환(text, expected):
     judge = make_llm_judge(fake_client(text), RULES)
-    assert judge("t", [["a"], ["b"]]) == (expected, 50, 10)
+    assert judge("t", T0, [JudgeCandidate("a", T0, ()), JudgeCandidate("b", T0, ())]) == (expected, 50, 10)
 
 
 @pytest.mark.parametrize("text", ['{"match": 3, "reason": "r"}', '{"match": -1, "reason": "r"}',
                                   '{"match": true, "reason": "r"}'])
 def test_판정기_범위_밖은_오류(text):
     with pytest.raises(LlmError):
-        make_llm_judge(fake_client(text), RULES)("t", [["a"], ["b"]])
+        make_llm_judge(fake_client(text), RULES)("t", T0, [JudgeCandidate("a", T0, ()), JudgeCandidate("b", T0, ())])
 
 
 # --- 5회차: 저장 중 연결 끊김 대비, 판정 시간 재기 (processor/__main__.py) ---
@@ -211,3 +243,10 @@ def test_판정_시간을_잰다_실패한_호출도():
     with pytest.raises(LlmError):
         tj("실패", [])
     assert tj.calls == 2 and tj.seconds == 8.0 and tj.max_seconds == 6.0 and tj.avg_seconds == 4.0
+
+
+def test_다시_묶기_시험은_dry_run에서만():
+    """--replay를 --dry-run 없이 주면 DB에 쓰기 전에 거부한다 (6회차)."""
+    from processor.__main__ import main
+    with pytest.raises(SystemExit):
+        main(["cluster", "--replay", "2026-12-01", "2026-12-03"])
