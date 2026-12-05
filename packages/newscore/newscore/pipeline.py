@@ -19,7 +19,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, tzinfo
+from datetime import datetime, timedelta, tzinfo
 from typing import Callable, Literal
 
 from newscore import batchlog, store
@@ -52,6 +52,8 @@ class CollectOptions:
     dry_run: bool = False                      # DB는 SELECT만
     feed_id: int | None = None                 # 이 피드만 (수집 간격 무시)
     due_feed_ids: DueFeedIds | None = None     # 없으면 newscore 기본 판정 (last_success_at + fetch_interval)
+    max_future: timedelta | None = None        # 발행 시각이 수집 시각보다 이만큼 넘게 미래면 수집 시각으로 대체
+                                               # (None = 대체 안 함, 야구한줄. klb는 10분 — TECH_SPEC 12장)
     dry_run_list_limit: int = 20               # dry-run에서 제목을 보여 줄 최대 건수
     notifier: Notifier = field(default_factory=ConsoleNotifier)
 
@@ -64,6 +66,7 @@ class PrepareStats:
     candidate: int = 0         # classify가 'candidate'
     dup_in_feed: int = 0       # 같은 피드 안에서 정규화 후 같은 주소
     no_date: int = 0           # pubDate 없음·해석 실패 → 수집 시각으로 대체
+    future_date: int = 0       # pubDate가 max_future보다 미래 → 수집 시각으로 대체
     excluded_titles: list[str] = field(default_factory=list)
 
 
@@ -79,7 +82,8 @@ class CollectResult:
 
 def prepare_articles(parsed: ParsedFeed, feed: store.FeedRow, classify: Classify, *,
                      url_rules: dict, fallback_time: datetime,
-                     lang: str | None = None) -> tuple[list[dict], PrepareStats]:
+                     lang: str | None = None,
+                     max_future: timedelta | None = None) -> tuple[list[dict], PrepareStats]:
     """파싱 결과를 article 테이블에 넣을 형태로 바꾼다. DB를 쓰지 않는 순수 함수."""
     stats = PrepareStats(fetched=len(parsed.items))
     articles: list[dict] = []
@@ -117,6 +121,9 @@ def prepare_articles(parsed: ParsedFeed, feed: store.FeedRow, classify: Classify
         if published_at is None:
             stats.no_date += 1
             published_at = fallback_time
+        elif max_future is not None and published_at > fallback_time + max_future:
+            stats.future_date += 1
+            published_at = fallback_time
 
         articles.append({
             "url": url,
@@ -133,7 +140,8 @@ def _stats_text(stats: PrepareStats) -> str:
     parts = [f"항목 {stats.fetched}"]
     for label, n in (("필터 제외", stats.excluded), ("후보", stats.candidate),
                      ("피드 내 중복", stats.dup_in_feed),
-                     ("잘못된 링크", stats.invalid_link), ("날짜 없음", stats.no_date)):
+                     ("잘못된 링크", stats.invalid_link), ("날짜 없음", stats.no_date),
+                     ("미래 날짜", stats.future_date)):
         if n:
             parts.append(f"{label} {n}")
     return " · ".join(parts)
@@ -167,7 +175,8 @@ def _collect_one(conn, schema: str, feed: store.FeedRow, classify: Classify,
             raise FetchError(f"항목 0건 ({parsed.warning or 'XML 경고 없음'})", status=result.status)
 
         articles, stats = prepare_articles(parsed, feed, classify, url_rules=opt.url_rules,
-                                           fallback_time=store.utc_now(conn))
+                                           fallback_time=store.utc_now(conn),
+                                           max_future=opt.max_future)
 
         if opt.dry_run:
             known = store.existing_hashes(conn, schema, [a["url_hash"] for a in articles])

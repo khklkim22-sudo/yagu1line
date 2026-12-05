@@ -29,7 +29,7 @@
 
 ## 현재 단계
 - 0단계: 모노레포 전환 + newscore 추출 (야구한줄 동작은 그대로). **완료**, main 병합 (2026-12-04). 기준점은 `before-monorepo` 브랜치.
-- 진행: 코리안리거 1단계 (수집·선수 매칭·후보 발견). 1회차(마이그레이션)·2회차(피드 점검)·3회차(newscore 확장) 완료 (2026-12-05). Google 뉴스 RSS는 robots.txt 금지로 미사용 (TECH_SPEC 4-1). 순서: 4 klb 수집 뼈대 → 6 수집 시작(7일 집계) → 5 대체 소스 조사·7 매칭·8 후보·9 리포트.
+- 진행: 코리안리거 1단계 (수집·선수 매칭·후보 발견). 1회차(마이그레이션)·2회차(피드 점검)·3회차(newscore 확장)·4회차(klb 수집 뼈대) 완료 (2026-12-05). Google 뉴스 RSS는 robots.txt 금지로 미사용 (TECH_SPEC 4-1). 다음: 6회차 수집 시작(워크플로·pg_cron·피드 활성화, 7일 집계) → 5 대체 소스 조사·7 매칭·8 후보·9 리포트.
 - 야구한줄은 1단계 상태로 운영을 유지한다. 2단계(묶기·요약)와 웹은 요청이 있을 때만 한다.
 - 단계별 완료 기준은 `docs/klb/TECH_SPEC.md` 14장을 따른다.
 
@@ -39,7 +39,7 @@
 packages/newscore/   공통 Python 패키지 (서비스 로직을 넣지 않는다) — newscore/, tests/
 apps/yagu/batch/     야구한줄 수집 배치 — collector/, config/, tests/, requirements.txt
 apps/yagu/web/       야구한줄 웹 (아직 없음)
-apps/klb/            코리안리거 브리핑 (README.md만, 예정: batch/ web/)
+apps/klb/batch/      코리안리거 배치 — klb/(collect), config/, tests/, requirements.txt (web/은 아직 없음)
 db/yagu/migrations/  야구한줄 마이그레이션 (001~007 적용됨)
 db/klb/migrations/   코리안리거 마이그레이션 (001~003 적용됨)
 docs/                공통 문서 (newscore-contract.md)
@@ -88,13 +88,18 @@ tools/               일회성·점검 스크립트 (compare_collect.py, klb_ins
 pip install -r apps/yagu/batch/requirements.txt -e packages/newscore  # 처음 한 번 (newscore는 편집 가능 모드)
 
 # 테스트
-pytest -q                          # 전체 (newscore + 야구한줄)
+pytest -q                          # 전체 (newscore + 야구한줄 + klb)
 pytest packages/newscore           # newscore만
 python tools/compare_collect.py    # newscore 변경 후: 리팩터링 전(before-monorepo)과 야구한줄 수집 결과 비교 (DB 읽기만)
 
 # 야구한줄 수집 (dry-run, DB 쓰기 없음) — apps/yagu/batch에서 실행
 cd apps\yagu\batch
 python -m collector run --dry-run
+cd ..\..\..
+
+# 코리안리거 수집 (dry-run, DB 쓰기 없음, KLB_DATABASE_URL 사용) — apps/klb/batch에서 실행
+cd apps\klb\batch
+python -m klb collect --dry-run
 cd ..\..\..
 
 # 코리안리거 스키마·시드·역할: db/klb/migrations/ 파일을 Supabase SQL Editor에서 번호 순서대로 실행한다

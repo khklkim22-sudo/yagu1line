@@ -147,7 +147,7 @@ def classify(item: Item) -> Literal["keep", "candidate", "exclude"]: ...
   - 키워드 피드 (열린 창이 하나라도 있으면)
 - 자정을 넘는 창(start > end)의 요일은 시작 요일 기준이 아니라 **현재 시각의 요일**로 판정한다(단순화). 경기 종료 시간대가 넉넉하게 잡혀 있어 문제가 없다.
 
-지금 수집할 피드 조회 (검증 완료):
+지금 수집할 피드 조회 (검증 완료). 구현은 `apps/klb/batch/klb/policy.py`의 `due_feeds_query`이고, 아래와 다른 점은 여유 2분이다:
 
 ```sql
 WITH now_kst AS (SELECT (now() AT TIME ZONE 'Asia/Seoul') AS ts),
@@ -179,9 +179,12 @@ eff AS (
    WHERE f.is_active
 )
 SELECT * FROM eff
- WHERE last_fetched_at IS NULL OR last_fetched_at + eff_interval <= now()
+ WHERE last_fetched_at IS NULL OR last_fetched_at + eff_interval - interval '2 minutes' <= now()
  ORDER BY last_fetched_at NULLS FIRST;
 ```
+
+- **여유 2분 [결정] (2026-12-05):** pg_cron은 10분마다 정확히 요청하지만 GitHub 실행 시작은 몇 초~몇 분 늦을 수 있다.
+  여유가 없으면 10분 주기 피드가 한 회차씩 건너뛰어진다 (야구한줄은 같은 이유로 5분).
 
 ### 4-3. 실패 처리
 
@@ -450,6 +453,8 @@ GitHub Actions 스케줄은 정시보다 늦게 실행될 수 있다. `batch_run
 | 이름 | 사용처 | 설명 |
 | --- | --- | --- |
 | `KLB_DATABASE_URL` | 배치 | `klb_batch` 역할 접속 문자열 (풀러 주소) |
+| `KLB_USER_AGENT` | 배치 | 수집 요청 User-Agent (기본 `klb-briefing-collector/0.1`). 야구한줄 `COLLECTOR_USER_AGENT`와 따로 둔다 (12/5) |
+| `KLB_TIMEOUT` | 배치 | 수집 요청 제한 시간(초, 기본 15) |
 | `YAGU_DATABASE_URL` | 배치 | 야구한줄 배치 접속 문자열 |
 | `ANTHROPIC_API_KEY` | 배치 | Claude API 키 |
 | `LLM_MODEL` | 배치 | 기본 `claude-haiku-5-5` |

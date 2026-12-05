@@ -1,0 +1,25 @@
+# 코리안리거 브리핑 URL 정규화 규칙 (TECH_SPEC 6장)
+# 같은 기사인데 주소가 조금씩 다른 경우를 하나로 모아 url_hash가 같아지도록 한다.
+# 바꾸면 url_hash가 바뀌어 이미 저장된 기사가 다시 들어간다 → 운영 시작 후에는 제안 먼저.
+
+# 제거할 추적 파라미터 (대소문자 무시)
+tracking_params:
+  prefixes:
+    - utm_
+  exact:
+    - fbclid
+    - gclid
+    - ocid
+    - cmpid
+    - ref
+
+# 해시용 호스트에서 지울 앞부분 (저장하는 링크는 바꾸지 않는다)
+strip_host_prefixes:
+  - www.
+  - m.
+  - amp.
+
+# 해시용 경로에서 지울 끝부분 (끝의 /는 공통 처리로 먼저 지워진다)
+strip_path_suffixes:
+  - /amp
+  - .amp

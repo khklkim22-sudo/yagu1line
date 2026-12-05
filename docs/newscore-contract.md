@@ -34,6 +34,7 @@ result.exit_code          # 연속 실패가 alert_fail_count 이상인 피드�
 | `job_name` | `'collect'` | 기본값 |
 | `feed_extra_columns` | `()` | `('needs_filter',)` |
 | `dry_run`, `feed_id` | `False`, `None` | 명령줄 옵션 |
+| `max_future` | `None` (대체 안 함) | 넘기지 않음. klb는 10분: 발행 시각이 수집 시각보다 10분 넘게 미래면 수집 시각으로 대체 (TECH_SPEC 12장) |
 | `due_feed_ids` | `None` (기본 판정) | 넘기지 않음. klb는 `(conn, schema) → [feed_id…]` 함수로 league_window 주기(TECH_SPEC 4-2) 판정을 넘긴다. `feed_id`가 있으면 부르지 않는다 |
 | `notifier` | `ConsoleNotifier` (로그 출력) | 기본값 (종료 코드 1 → GitHub 실패 메일) |
 

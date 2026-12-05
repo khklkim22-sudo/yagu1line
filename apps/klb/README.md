@@ -2,15 +2,32 @@
 
 해외파 한국 선수에 대한 외신을 선수별로 묶어 한국어 한 줄로 요약하는 서비스.
 
-- 아직 코드가 없다. 0단계(모노레포 전환·newscore 추출)가 끝난 뒤 1단계(수집·선수 매칭·후보 발견)부터 만든다.
 - 기획: [docs/klb/PRD.md](../../docs/klb/PRD.md)
 - 기술 설계: [docs/klb/TECH_SPEC.md](../../docs/klb/TECH_SPEC.md)
-- DB 스키마 원본: [docs/klb/schema.sql](../../docs/klb/schema.sql) → 마이그레이션은 `db/klb/migrations/`에 둔다.
+- DB: 스키마 원본 [docs/klb/schema.sql](../../docs/klb/schema.sql), 운영 적용은 `db/klb/migrations/` (001~003 적용됨)
 
-예정 구조
+## 구조
 
 ```
 apps/klb/
-├─ batch/   # 선수 매칭, 후보 발견, 묶기, 요약, 일자별 페이지 (newscore 사용)
-└─ web/     # Next.js (공개 화면 + 관리자 화면)
+├─ batch/
+│  ├─ klb/            # python -m klb <명령>  (지금: collect)
+│  │  ├─ policy.py    # klb 정책 값, classify(차단 도메인만 제외), 수집 대상 조회(league_window)
+│  │  ├─ run.py       # newscore.pipeline.run_collect에 정책을 넘겨 실행
+│  │  └─ settings.py  # KLB_DATABASE_URL, KLB_USER_AGENT, KLB_TIMEOUT
+│  ├─ config/url_rules.yaml   # URL 정규화 (TECH_SPEC 6장)
+│  ├─ tests/
+│  └─ requirements.txt
+└─ web/               # 예정: Next.js (공개 화면 + 관리자 화면)
 ```
+
+## 실행 (저장소 최상위에서 가상환경을 켠 뒤)
+
+```powershell
+cd apps\klb\batch
+python -m klb collect --dry-run          # DB에 쓰지 않고 결과만
+python -m klb collect --feed-id 27       # 피드 하나만 (수집 주기 무시)
+```
+
+- 수집 단계에서는 선수 매칭을 하지 않는다. 차단 도메인만 빼고 모두 `new`로 저장하고,
+  매칭·후보 발견은 별도 `match` 작업이 한다 (TECH_SPEC 3-2, 2026-12-05 결정).

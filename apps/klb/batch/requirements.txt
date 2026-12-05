@@ -1,0 +1,9 @@
+# 코리안리거 브리핑 배치 실행에 필요한 패키지 (야구한줄과 같은 버전, 새 라이브러리 없음)
+feedparser==6.0.11        # RSS/Atom 파싱
+requests==2.32.3          # HTTP 요청 (조건부 요청 헤더 직접 제어)
+psycopg[binary]==3.2.3    # PostgreSQL 드라이버 (psycopg 3)
+python-dotenv==1.0.1      # .env 파일 읽기
+PyYAML==6.0.2             # 필터·URL 규칙 설정 파일 읽기
+
+# 테스트
+pytest==8.3.4

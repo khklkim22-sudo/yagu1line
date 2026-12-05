@@ -1,6 +1,6 @@
 """공통 수집 루프 중 DB를 쓰지 않는 부분(prepare_articles) 테스트: classify 주입."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -85,3 +85,20 @@ def test_날짜_없으면_수집_시각으로():
     articles, stats = prepare(lambda item: "keep", fi("A", "https://a.com/1", published_at=None))
     assert articles[0]["published_at"] == NOW
     assert stats.no_date == 1
+
+
+def test_max_future가_없으면_미래_날짜도_그대로():
+    future = NOW + timedelta(hours=3)
+    articles, stats = prepare(lambda item: "keep", fi("A", "https://a.com/1", published_at=future))
+    assert articles[0]["published_at"] == future and stats.future_date == 0
+
+
+def test_max_future보다_미래면_수집_시각으로_대체():
+    items = [fi("A", "https://a.com/1", published_at=NOW + timedelta(minutes=30)),
+             fi("B", "https://a.com/2", published_at=NOW + timedelta(minutes=5))]
+    articles, stats = prepare_articles(ParsedFeed(title="t", items=items, skipped=0, warning=None),
+                                       FEED, lambda item: "keep", url_rules=RULES, fallback_time=NOW,
+                                       max_future=timedelta(minutes=10))
+    assert articles[0]["published_at"] == NOW                          # 30분 미래 → 대체
+    assert articles[1]["published_at"] == NOW + timedelta(minutes=5)   # 허용 범위 안 → 그대로
+    assert stats.future_date == 1
