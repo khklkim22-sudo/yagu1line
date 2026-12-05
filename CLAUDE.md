@@ -42,7 +42,7 @@ packages/newscore/   공통 Python 패키지 (서비스 로직을 넣지 않는�
 apps/yagu/batch/     야구한줄 배치 — collector/(수집), processor/(2단계 묶기·요약·태깅), config/, tests/, requirements.txt
 apps/yagu/web/       야구한줄 웹 (아직 없음)
 apps/klb/batch/      코리안리거 배치 — klb/(collect, match+후보, retention), config/, tests/, requirements.txt (web/은 아직 없음)
-db/yagu/migrations/  야구한줄 마이그레이션 (001~008 적용됨, 009 해외야구 구단 행 적용 전)
+db/yagu/migrations/  야구한줄 마이그레이션 (001~009 적용됨)
 db/klb/migrations/   코리안리거 마이그레이션 (001~008 적용됨)
 docs/                공통 문서 (newscore-contract.md)
 docs/yagu/           야구한줄 기획·설계 문서

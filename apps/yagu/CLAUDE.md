@@ -16,7 +16,7 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
     모델·effort·max_tokens는 `config/cluster_rules.yaml` (claude-haiku-5-5, low, 2048).
   - 4회차 묶기 (12/5): `processor/cluster.py`(판정, DB 없음)·`processor/store.py`(story·article·story_team 쓰기, 기사당 트랜잭션),
     `python -m processor cluster [--dry-run] [--ai] [--limit N]`. 해외야구 = team 99 'OVERSEAS'(009, 가짜 구단 행), [포토]도 다른 기사처럼 묶기 (12/5 사용자 결정).
-    첫 dry-run(589건): 바로 묶기 13% / 새 사건 17% / AI 판정 필요 70%. 실제 실행(운영 DB 쓰기)은 009 적용 후 사용자 확인을 받고 한다.
+    첫 dry-run(589건): 바로 묶기 13% / 새 사건 17% / AI 판정 필요 70%. 첫 실제 실행 12/5 17:11 KST (batch_run 407). 결과는 5회차에서 검수.
   - 다음: 5회차 검수·임계값 조정 …
   - 유료 API 호출은 사용자 확인 후에만 한다 (`llm-check`도 `--send`를 줄 때만 호출).
   - **베타까지는 동작 여부만 확인하고 토큰 상한은 만들지 않는다** (2026-12-05 사용자 결정, 베타 테스트 이후 검토).
@@ -37,7 +37,7 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
   (TECH_SPEC 13장의 `YAGU_DATABASE_URL`이 아니라 운영 중인 이름을 유지한다).
 - 스키마: `public` (설정 `YAGU_DB_SCHEMA`, 기본 public, 2026-12-04 확인).
 - 마이그레이션: `db/yagu/migrations/` 001~007 적용됨. 008(KBO 10개 구단, 데이터만) 적용됨 (12/5).
-  009(해외야구 가짜 구단 행 team_id 99, 데이터만)는 작성됨·적용 전 (12/5). 새 번호는 010부터.
+  009(해외야구 가짜 구단 행 team_id 99, 데이터만) 적용됨 (12/5). 새 번호는 010부터.
   - 구단 목록을 읽는 화면·쿼리는 team_id 99(OVERSEAS)를 뺀다.
   - 006은 확장 pg_cron·pg_net과 예약 작업 `yagu-collect-dispatch` (public 테이블 변경 없음).
   - 007은 `feed.last_fetched_at` 추가 (newscore 계약 컬럼). 12/5 newscore 변경 이후 수집을 시도할 때마다 기록된다 (성공·실패 모두, 판정에는 쓰지 않음).
