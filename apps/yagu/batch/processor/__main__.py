@@ -15,8 +15,8 @@
       묶인 사건과 소속 기사 제목 (검수용, DB 읽기만).
   python -m processor cluster --dry-run [--ai] --replay 2026-12-01 2026-12-03
       그 기간(KST) 기사를 상태와 상관없이 기존 사건 없이 처음부터 다시 묶어 본다 (규칙 비교용, DB 읽기만, 6회차).
-  cluster --dry-run은 묶기 뒤 사건 합치기(같은 소식으로 쪼개진 사건 합치기, 7회차)까지 해서 보여 준다.
-  실제 실행의 합치기 DB 반영은 8회차.
+  cluster는 묶기 뒤 사건 합치기(같은 소식으로 쪼개진 사건 합치기, 7회차)까지 한다.
+  실제 실행은 합친 결과를 저장한다: 흡수된 사건은 status 'merged' + merged_into (8회차, migrations/010).
 """
 
 from __future__ import annotations
@@ -318,15 +318,19 @@ class Saver:
         self.seconds = 0.0
 
     def save(self, *args) -> bool:
+        return self.run(self._save, *args)
+
+    def run(self, fn, *args):
+        """fn(conn, *args)를 실행한다. 연결이 끊기면 새로 연결해 한 번 다시 (합치기 저장도 이것을 쓴다, 8회차)."""
         import psycopg
 
         start = self.clock()
         try:
             try:
-                return self._save(self.conn, *args)
+                return fn(self.conn, *args)
             except psycopg.OperationalError:
                 self.reconnect()
-                return self._save(self.conn, *args)
+                return fn(self.conn, *args)
         finally:
             self.seconds += self.clock() - start
 
@@ -339,7 +343,8 @@ class Saver:
         self.reconnects += 1
 
 
-def _finish_failed(saver: Saver, schema: str, run_id: int, saved: int, error: Exception, clusterer) -> None:
+def _finish_failed(saver: Saver, schema: str, run_id: int, saved: int, error: Exception,
+                   tokens_in: int, tokens_out: int) -> None:
     """batch_run을 failed로 닫는다. 연결이 죽어 있으면 새 연결로 한 번 더 (407처럼 running으로 남지 않게)."""
     import psycopg
 
@@ -349,7 +354,7 @@ def _finish_failed(saver: Saver, schema: str, run_id: int, saved: int, error: Ex
         conn.rollback()
         batchlog.finish_batch_run(conn, schema, run_id, "failed", item_count=saved,
                                   error_msg=f"{type(error).__name__}: {error}"[:1000],
-                                  tokens_in=clusterer.tokens_in, tokens_out=clusterer.tokens_out)
+                                  tokens_in=tokens_in, tokens_out=tokens_out)
         conn.commit()
 
     try:
@@ -402,6 +407,9 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
         if not dry_run and OVERSEAS not in team_ids:
             print("team에 OVERSEAS(해외야구) 행이 없습니다. db/yagu/migrations/009를 먼저 적용하세요.")
             return 1
+        if not dry_run and not store.has_merged_column(conn, schema):
+            print("story.merged_into가 없습니다. db/yagu/migrations/010을 먼저 적용하세요 (사건 합치기 저장에 필요).")
+            return 1
         if replay:
             start, end = (_dt.strptime(d, "%Y-%m-%d").replace(tzinfo=KST) for d in replay)
             articles = store.load_articles_between(conn, schema, start, end + timedelta(days=1), limit)
@@ -432,6 +440,7 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
             run_id = batchlog.start_batch_run(conn, schema, "cluster")
             conn.commit()
         decisions, saved, skipped = [], 0, 0
+        merger = None
         key_to_id: dict[int, int] = {}
         by_key = {s.key: s for s in stories}
         import time
@@ -460,35 +469,44 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
                         skipped += 1
                 if done % PROGRESS_EVERY == 0 or done == len(articles):
                     progress(done)
+
+            # --- 사건 합치기 (7회차 판정, 8회차 DB 반영: migrations/010) ---
+            merger = Merger(rules, judge=merge_judge)
+            merge_started = time.monotonic()
+
+            def merge_progress(done: int, total: int) -> None:
+                if done % (PROGRESS_EVERY * 2) == 0 or done == total:
+                    line = f"  … 합치기 {done}/{total}개 사건, {time.monotonic() - merge_started:.0f}초"
+                    if merge_judge is not None:
+                        line += (f", Claude {merge_judge.calls}회 "
+                                 f"(평균 {merge_judge.avg_seconds:.1f}·최대 {merge_judge.max_seconds:.1f})")
+                    print(line + f", 실패 {len(merger.failed)}", flush=True)
+
+            touched_keys = {s.key for s in clusterer.stories if s.article_ids}
+            merge_groups = merger.plan(clusterer.stories, touched_keys, merge_progress)
+            before = {s.key: (s.headline, len(s.titles)) for s in clusterer.stories}
+            merge_saved, merge_skipped = 0, []
+            if not dry_run:
+                for g in merge_groups:
+                    result = saver.run(lambda c, g=g: store.save_merge(c, schema, g, key_to_id))
+                    if result is None:
+                        merge_saved += 1
+                    else:
+                        merge_skipped.append(f"{before[g.target_key][0][:40]} … : {result}")
+            final_stories = apply_merges(clusterer.stories, merge_groups)
         except Exception as e:
             if run_id is not None:
-                _finish_failed(saver, schema, run_id, saved, e, clusterer)
+                _finish_failed(saver, schema, run_id, saved, e,
+                               clusterer.tokens_in + (merger.tokens_in if merger else 0),
+                               clusterer.tokens_out + (merger.tokens_out if merger else 0))
             raise
         if run_id is not None:
             batchlog.finish_batch_run(saver.conn, schema, run_id, "success", item_count=saved,
-                                      tokens_in=clusterer.tokens_in, tokens_out=clusterer.tokens_out)
+                                      tokens_in=clusterer.tokens_in + merger.tokens_in,
+                                      tokens_out=clusterer.tokens_out + merger.tokens_out)
             saver.conn.commit()
         if saver.conn is not conn:
             saver.conn.close()
-
-    # --- 사건 합치기 (7회차): 지금은 dry-run에서만. DB 반영은 8회차 (migrations/010 예정) ---
-    merger = merge_groups = None
-    final_stories = clusterer.stories
-    if dry_run:
-        merger = Merger(rules, judge=merge_judge)
-        merge_started = time.monotonic()
-
-        def merge_progress(done: int, total: int) -> None:
-            if done % (PROGRESS_EVERY * 2) == 0 or done == total:
-                line = f"  … 합치기 {done}/{total}개 사건, {time.monotonic() - merge_started:.0f}초"
-                if merge_judge is not None:
-                    line += f", Claude {merge_judge.calls}회 (평균 {merge_judge.avg_seconds:.1f}·최대 {merge_judge.max_seconds:.1f})"
-                print(line + f", 실패 {len(merger.failed)}", flush=True)
-
-        touched_keys = {s.key for s in clusterer.stories if s.article_ids}
-        merge_groups = merger.plan(clusterer.stories, touched_keys, merge_progress)
-        before = {s.key: (s.headline, len(s.titles)) for s in clusterer.stories}
-        final_stories = apply_merges(clusterer.stories, merge_groups)
 
     # --- 결과 출력 ---
     counts = Counter(d.action for d in decisions)
@@ -519,8 +537,10 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
               + f"합친 묶음 {len(merge_groups)}개 → 사건 {n_absorbed}개 줄어 {len(touched)}개")
         for f in merger.failed:
             print(f"  합치기 실패 {f}")
-    else:
-        print("  사건 합치기: 실제 실행에서는 아직 건너뜀 (DB 반영은 8회차)")
+        if not dry_run:
+            print(f"  합치기 DB 저장: {merge_saved}묶음, 건너뜀 {len(merge_skipped)}묶음")
+            for s in merge_skipped:
+                print(f"  합치기 건너뜀 {s}")
     if merge_groups:
         print(f"\n■ 합친 사건 ({len(merge_groups)}묶음, 남는 사건 ← 흡수된 사건)")
         for g in merge_groups:

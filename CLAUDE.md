@@ -42,12 +42,12 @@ packages/newscore/   공통 Python 패키지 (서비스 로직을 넣지 않는�
 apps/yagu/batch/     야구한줄 배치 — collector/(수집), processor/(2단계 묶기·요약·태깅), config/, tests/, requirements.txt
 apps/yagu/web/       야구한줄 웹 (아직 없음)
 apps/klb/batch/      코리안리거 배치 — klb/(collect, match+후보, retention), config/, tests/, requirements.txt (web/은 아직 없음)
-db/yagu/migrations/  야구한줄 마이그레이션 (001~009 적용됨)
+db/yagu/migrations/  야구한줄 마이그레이션 (001~010 적용됨)
 db/klb/migrations/   코리안리거 마이그레이션 (001~008 적용됨)
 docs/                공통 문서 (newscore-contract.md)
 docs/yagu/           야구한줄 기획·설계 문서
 docs/klb/            코리안리거 브리핑 기획·설계 문서
-tools/               일회성·점검 스크립트 (compare_collect.py, klb_inspect_feeds.py, klb_stage1_report.sql·.py — .py는 SQL 블록을 읽기 전용으로 실행)
+tools/               일회성·점검 스크립트 (compare_collect.py, klb_inspect_feeds.py, klb_stage1_report.sql·.py — .py는 SQL 블록을 읽기 전용으로 실행, yagu_cluster_reset.sql — 사용자가 한 번 실행)
 .github/workflows/   collect.yml (야구한줄 수집), klb-collect.yml (코리안리거 수집) — 둘 다 pg_cron이 실행 요청
 ```
 

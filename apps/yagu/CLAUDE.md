@@ -38,8 +38,14 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
     → 답 형식을 reason → matches 순서로, 합치기 질문에서 '반응·해설·여파' 조항을 빼고 "같은 흐름·맥락·주제·선수만으로는 같은 소식 아님" 추가
     (사용자 결정, 기사→사건 묶기의 해설·여파 규칙은 그대로). 3차 시험: 합친 7묶음 모두 맞음(노시환 13+4, 구자욱 이적 29+1, 직장폐쇄, 밀러,
     SSG 리스 영입, 김도영 은퇴선수의 날 2건). 반응·해설 기사는 따로 사건으로 남는다.
-  - 다음: 8회차 합치기 DB 반영 — migrations/010(story.status 'merged' + merged_into, 12/5 승인) → 이미 묶인 320건 되돌리기
-    (사용자가 SQL Editor에서 실행할 tools/ SQL) → 새 규칙으로 다시 묶기 → 남은 기사 실행
+  - 8회차 합치기 DB 반영 (12/5 승인): migrations/010(story.status 'merged' + merged_into, merged ⇔ merged_into 제약),
+    `store.save_merge`(묶음당 트랜잭션, draft끼리만, 흡수된 사건 행·story_team은 지우지 않음), 실제 실행도 묶기 뒤 합치기·저장,
+    010이 없으면 실제 실행은 쓰기 전에 멈춤. 되돌리기 SQL `tools/yagu_cluster_reset.sql`(사용자 실행, 한 번만).
+  - 다시 묶기 (12/5 22:14~22:37 KST): 010 적용·reset SQL 적용(사용자) 뒤 `python -m processor cluster` → batch_run 509 success,
+    기사 598건(11/22~12/5) → 사건 311개 중 11개 합쳐져 draft 300개(1건 184 / 2~3건 86 / 4~9건 26 / 10건+ 4), merged 11.
+    Claude 묶기 414회 + 합치기 273회, 토큰 입력 899,662 / 출력 132,119, 23분 28초, 재연결·보류·건너뜀 0.
+    큰 사건: 구자욱 SSG 이적 42건(반응·해설 포함), 노시환 잔류 16건, [포토] 한일 레전드 경기 12건, MLB 직장폐쇄 11건.
+  - 다음: 검수 이어서(`cluster-report`) → 9회차 요약(한 줄) 또는 Actions 자동 묶기 — 순서는 사용자와 정한다
   - 유료 API 호출은 사용자 확인 후에만 한다 (`llm-check`도 `--send`를 줄 때만 호출).
   - **베타까지는 동작 여부만 확인하고 토큰 상한은 만들지 않는다** (2026-12-05 사용자 결정, 베타 테스트 이후 검토).
   - 인증: 로컬은 `ant auth login`(권장) 또는 `.env`의 `ANTHROPIC_API_KEY`. Actions는 8회차에 Secret `ANTHROPIC_API_KEY`.
@@ -59,8 +65,9 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
   (TECH_SPEC 13장의 `YAGU_DATABASE_URL`이 아니라 운영 중인 이름을 유지한다).
 - 스키마: `public` (설정 `YAGU_DB_SCHEMA`, 기본 public, 2026-12-04 확인).
 - 마이그레이션: `db/yagu/migrations/` 001~007 적용됨. 008(KBO 10개 구단, 데이터만) 적용됨 (12/5).
-  009(해외야구 가짜 구단 행 team_id 99, 데이터만) 적용됨 (12/5). 새 번호는 010부터.
+  009(해외야구 가짜 구단 행 team_id 99, 데이터만) 적용됨 (12/5). 010(story 'merged' + merged_into) 적용됨 (12/5). 새 번호는 011부터.
   - 구단 목록을 읽는 화면·쿼리는 team_id 99(OVERSEAS)를 뺀다.
+  - 사건을 읽는 화면·쿼리는 status 'merged'(합쳐진 사건, 010)를 뺀다.
   - 006은 확장 pg_cron·pg_net과 예약 작업 `yagu-collect-dispatch` (public 테이블 변경 없음).
   - 007은 `feed.last_fetched_at` 추가 (newscore 계약 컬럼). 12/5 newscore 변경 이후 수집을 시도할 때마다 기록된다 (성공·실패 모두, 판정에는 쓰지 않음).
   - 003의 'not_modified'가 varchar(10)을 넘어 004로 고친 일이 있다 → 새 CHECK 값은 컬럼 길이부터 확인.

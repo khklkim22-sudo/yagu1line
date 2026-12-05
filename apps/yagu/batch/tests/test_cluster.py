@@ -363,3 +363,62 @@ def test_합치기_답은_이유를_먼저_쓴다():
     from processor.cluster import MERGE_SCHEMA, MERGE_SYSTEM
     assert list(MERGE_SCHEMA["properties"]) == ["reason", "matches"]
     assert "여파" not in MERGE_SYSTEM            # 합치기에서는 해설·여파로 합치지 않는다 (12/5 사용자 결정)
+
+
+# --- 8회차: 합치기 DB 저장 (가짜 연결로 SQL 흐름만 시험) ---
+
+from contextlib import nullcontext
+
+from processor import store as cluster_store
+
+
+class SqlConn:
+    """execute 호출을 기록하는 가짜 연결. select ... for update에는 statuses를 돌려준다."""
+
+    def __init__(self, statuses):
+        self.statuses, self.sqls = statuses, []
+
+    def transaction(self):
+        return nullcontext()
+
+    def execute(self, query, params=None):
+        text = query.as_string(None) if hasattr(query, "as_string") else str(query)
+        self.sqls.append(text)
+        rows = list(self.statuses.items()) if "for update" in text else []
+        return SimpleNamespace(fetchall=lambda: rows, fetchone=lambda: None)
+
+
+def test_합치기_저장_흐름():
+    conn = SqlConn({10: "draft", 11: "draft", 12: "draft"})
+    g = MergeGroup(10, (11, -1))
+    assert cluster_store.save_merge(conn, "public", g, {-1: 12}) is None
+    joined = " ".join(conn.sqls)
+    assert "for update" in conn.sqls[0]
+    assert "status = 'merged', merged_into" in joined and "article_count = a.n" in joined
+    assert "delete" not in joined.lower()                     # 배치는 지우지 않는다 (12/5 사용자 결정)
+
+
+def test_공개된_사건은_합치지_않는다():
+    conn = SqlConn({10: "draft", 11: "published"})
+    assert "draft가 아닌" in cluster_store.save_merge(conn, "public", MergeGroup(10, (11,)), {})
+    assert len(conn.sqls) == 1                                 # 확인 select만, update 없음
+
+
+def test_DB에_없는_사건이면_건너뛴다():
+    conn = SqlConn({})
+    assert "저장되지 않은" in cluster_store.save_merge(conn, "public", MergeGroup(10, (-5,)), {})
+    assert conn.sqls == []
+
+
+def test_합치기_저장도_연결이_끊기면_다시_시도():
+    saver, _, first = make_saver(fail_times=0)
+    tries = []
+
+    def merge(conn, x):
+        tries.append(conn.name)
+        if len(tries) == 1:
+            raise psycopg.OperationalError("server closed the connection unexpectedly")
+        return (conn.name, x)
+
+    assert saver.run(merge, "묶음") == ("new1", "묶음")
+    assert tries == ["first", "new1"] and first.closed and saver.reconnects == 1

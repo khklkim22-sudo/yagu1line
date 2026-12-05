@@ -6,6 +6,7 @@
   article        story_id, status 'clustered' (status = 'new'인 행만 — 동시에 다른 실행이 묶었으면 건너뜀)
   story_team     구단 태그 (on conflict do nothing). 해외야구는 team_id 99 (migrations/009)
 기사 하나마다 트랜잭션 하나: 중간에 실패해도 앞에서 묶은 기사는 남는다.
+합치기(8회차, save_merge): 묶음 하나마다 트랜잭션 하나. 흡수된 사건은 status 'merged' + merged_into (migrations/010).
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from datetime import datetime
 from psycopg import sql
 
 from newscore.store import table
-from processor.cluster import Decision, Story
+from processor.cluster import Decision, MergeGroup, Story
 
 
 def load_team_ids(conn, schema: str) -> dict[str, int]:
@@ -69,7 +70,7 @@ def load_window_stories(conn, schema: str, since: datetime) -> list[Story]:
                    (select array_agg(tm.code) from {story_team} st join {team} tm using (team_id)
                      where st.story_id = s.story_id)
               from {story} s join {article} a on a.story_id = s.story_id
-             where s.last_at >= %s
+             where s.last_at >= %s and s.status <> 'merged'
              order by s.story_id, a.published_at, a.article_id
         """).format(story=table(schema, "story"), article=table(schema, "article"),
                     story_team=table(schema, "story_team"), team=table(schema, "team")),
@@ -162,3 +163,49 @@ def load_story_articles(conn, schema: str, min_count: int, limit: int,
         """).format(where=where, limit=limit_sql, **t),
         params,
     ).fetchall()
+
+
+def save_merge(conn, schema: str, group: MergeGroup, key_to_id: dict[int, int]) -> str | None:
+    """합치기 묶음 하나를 DB에 쓴다 (8회차, migrations/010). 트랜잭션 하나. 성공이면 None, 건너뛰면 이유.
+
+    흡수된 사건의 기사를 남는 사건으로 옮기고, 구단 태그를 더하고, 남는 사건의 기사 수·첫/마지막 시각을 다시 계산한다.
+    흡수된 사건 행은 지우지 않고 status 'merged' + merged_into + article_count 0 (12/5 사용자 결정).
+    흡수된 사건의 story_team 행은 남겨 둔다 (merged는 화면에 안 나오므로 해가 없다, 배치가 DELETE를 하지 않게).
+    draft 사건끼리만 합친다 — 공개(published) 사건이 섞이면 건너뛴다 (12/5 사용자 결정).
+    """
+    def db_id(key: int) -> int | None:
+        return key if key > 0 else key_to_id.get(key)
+
+    target = db_id(group.target_key)
+    absorbed = [db_id(k) for k in group.absorbed_keys]
+    if target is None or None in absorbed:
+        return "DB에 저장되지 않은 사건이 있음 (기사 저장을 건너뛴 사건)"
+    st, ar, tm = table(schema, "story"), table(schema, "article"), table(schema, "story_team")
+    ids = [target, *absorbed]
+    with conn.transaction():
+        rows = conn.execute(sql.SQL("select story_id, status from {} where story_id = any(%s) for update").format(st),
+                            (ids,)).fetchall()
+        status = dict(rows)
+        if len(status) != len(ids):
+            return "사건 행이 없음"
+        not_draft = {sid: s for sid, s in status.items() if s != "draft"}
+        if not_draft:
+            return f"draft가 아닌 사건: {not_draft}"
+        conn.execute(sql.SQL("update {} set story_id = %s where story_id = any(%s)").format(ar), (target, absorbed))
+        conn.execute(sql.SQL("""insert into {tm} (story_id, team_id)
+                                select %s, team_id from {tm} where story_id = any(%s)
+                                on conflict do nothing""").format(tm=tm), (target, absorbed))
+        conn.execute(sql.SQL("""update {st} set article_count = a.n, first_at = a.first_at, last_at = a.last_at
+                                  from (select count(*) n, min(published_at) first_at, max(published_at) last_at
+                                          from {ar} where story_id = %(t)s) a
+                                 where story_id = %(t)s""").format(st=st, ar=ar), {"t": target})
+        conn.execute(sql.SQL("update {} set status = 'merged', merged_into = %s, article_count = 0 "
+                             "where story_id = any(%s)").format(st), (target, absorbed))
+    return None
+
+
+def has_merged_column(conn, schema: str) -> bool:
+    """migrations/010(story.merged_into)이 적용됐는지. 실제 실행 전에 확인한다."""
+    return conn.execute(
+        "select 1 from information_schema.columns where table_schema = %s and table_name = 'story' "
+        "and column_name = 'merged_into'", (schema,)).fetchone() is not None
