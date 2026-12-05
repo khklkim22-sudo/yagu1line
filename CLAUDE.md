@@ -29,7 +29,7 @@
 
 ## 현재 단계
 - 0단계: 모노레포 전환 + newscore 추출 (야구한줄 동작은 그대로). **완료**, main 병합 (2026-12-04). 기준점은 `before-monorepo` 브랜치.
-- 진행: 코리안리거 1단계 (수집·선수 매칭·후보 발견). 9회차 계획 중 1회차(klb 마이그레이션 001~003) 완료·적용 (2026-12-05). 다음: 2회차 피드 점검.
+- 진행: 코리안리거 1단계 (수집·선수 매칭·후보 발견). 9회차 중 1회차(마이그레이션)·2회차(피드 점검) 완료 (2026-12-05). Google 뉴스 RSS는 robots.txt 금지로 미사용 (TECH_SPEC 4-1). 다음: 3회차 newscore 확장.
 - 야구한줄은 1단계 상태로 운영을 유지한다. 2단계(묶기·요약)와 웹은 요청이 있을 때만 한다.
 - 단계별 완료 기준은 `docs/klb/TECH_SPEC.md` 14장을 따른다.
 
@@ -45,7 +45,7 @@ db/klb/migrations/   코리안리거 마이그레이션 (001~003 적용됨)
 docs/                공통 문서 (newscore-contract.md)
 docs/yagu/           야구한줄 기획·설계 문서
 docs/klb/            코리안리거 브리핑 기획·설계 문서
-tools/               일회성·점검 스크립트 (compare_collect.py)
+tools/               일회성·점검 스크립트 (compare_collect.py, klb_inspect_feeds.py)
 .github/workflows/   collect.yml (야구한줄 수집)
 ```
 
