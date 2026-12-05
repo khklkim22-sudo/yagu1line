@@ -6,9 +6,14 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
 기획 `docs/yagu/PRD.md`, 설계 `docs/yagu/TECH_SPEC.md`, 스키마 원본 `docs/yagu/schema.sql`, `docs/yagu/seed.sql`
 (원본은 처음 설계본이고, 최신 상태는 `db/yagu/migrations/`).
 
-## 현재 범위: 1단계 "수집 기반" (완료, 운영 중)
+## 현재 범위: 1단계 "수집 기반" (완료, 운영 중) + 2단계 "묶기·요약" 진행 중 (2026-12-05 재개)
 - 포함: 수집기(`apps/yagu/batch`), 마이그레이션(`db/yagu/migrations/`), pytest, GitHub Actions 수집 워크플로
-- **제외**: 사건 묶기, 요약(Claude API), 웹 화면(Next.js, 예정 위치 `apps/yagu/web/`) — 요청이 없으면 만들지 않는다.
+- 2단계: 처리 패키지 `apps/yagu/batch/processor/` (수집기와 분리). 12/3 승인 계획의 10회차를 따른다
+  (묶기 = 글자 2-gram TF-IDF 후보 + 애매할 때만 Claude Haiku 판정, 한 소식 = 한 카드, 요약·판정 입력은 제목만).
+  - 1회차 구단 기초 (12/5): team 10개(008), `config/team_aliases.yaml`, `processor/tagging.py`, `python -m processor tag-report`
+  - 다음: 2회차 유사도(textnorm·similarity, 임계값 분포 리포트) → 3회차 Claude 연결(`newscore.llm`) → 4회차 묶기 …
+  - 첫 유료 API 호출 전에는 사용자 확인을 받는다.
+- **제외**: 웹 화면(Next.js, 예정 위치 `apps/yagu/web/`) — 요청이 없으면 만들지 않는다.
 - 개발 일정(TECH_SPEC 로드맵 기간)은 유지한다. 저작권 확인은 병행하며 베타 공개 전 조건으로만 둔다.
 
 ## 야구한줄 원칙 (공통 저작권 원칙에 더해)
@@ -23,7 +28,7 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
 - PostgreSQL (Supabase 무료), 확장 pg_trgm. 접속은 Session pooler(IPv4) URL → `DATABASE_URL`
   (TECH_SPEC 13장의 `YAGU_DATABASE_URL`이 아니라 운영 중인 이름을 유지한다).
 - 스키마: `public` (설정 `YAGU_DB_SCHEMA`, 기본 public, 2026-12-04 확인).
-- 마이그레이션: `db/yagu/migrations/` 001~007 적용됨. 새 번호는 008부터.
+- 마이그레이션: `db/yagu/migrations/` 001~007 적용됨. 008(KBO 10개 구단, 데이터만)은 작성됨·적용 전 (12/5). 새 번호는 009부터.
   - 006은 확장 pg_cron·pg_net과 예약 작업 `yagu-collect-dispatch` (public 테이블 변경 없음).
   - 007은 `feed.last_fetched_at` 추가 (newscore 계약 컬럼). 12/5 newscore 변경 이후 수집을 시도할 때마다 기록된다 (성공·실패 모두, 판정에는 쓰지 않음).
   - 003의 'not_modified'가 varchar(10)을 넘어 004로 고친 일이 있다 → 새 CHECK 값은 컬럼 길이부터 확인.
@@ -52,7 +57,8 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
 | 5 | 스포츠동아 | rss.donga.com/sportsdonga/baseball.xml | - | 100건≈11일, desc에 HTML·이미지 |
 | 6 | 일간스포츠 | isplus.com/rss | ✔ | 전체 기사 100건≈**5.7h**, pubDate 시간대 없음(KST), `<category>프로야구`로 판정 |
 - 스포츠서울: 공개 RSS를 찾지 못해 보류 (Google 뉴스 RSS는 원문 URL 변환 기능이 먼저 필요).
-- 해외야구: 야구 피드는 해외야구까지 그대로 수집하고, 노출 여부는 2단계 태깅에서 정한다.
+- 해외야구: 야구 피드는 해외야구까지 그대로 수집한다. 2026-12-05 결정: **태그로 보관만** (태깅 범위 `overseas`, 공개 화면 제외).
+  저장 방법(가짜 구단 행 / 별도 컬럼)은 묶기 구현(4회차) 때 정한다.
 - 키워드 필터는 놓치는 기사가 많다(스포츠동아 야구 피드에서 29%만 통과). 경로·카테고리 규칙을 우선한다.
 
 ## 폴더 (apps/yagu)
@@ -60,7 +66,8 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
 batch/
 ├─ collector/      __main__(명령), run(실행·종료 코드), policy(야구한줄 값·classify),
 │                  filters(야구 필터), inspect_feed(피드 점검), settings(.env·환경 변수)
-├─ config/         filter_rules.yaml, url_rules.yaml
+├─ processor/      2단계 처리 (수집기와 분리): __main__(명령), tagging(구단 태깅) — 이후 similarity·cluster·summarize
+├─ config/         filter_rules.yaml, url_rules.yaml, team_aliases.yaml(구단 별칭·해외야구 용어)
 ├─ tests/          야구한줄 pytest (공통 모듈 테스트는 packages/newscore/tests)
 └─ requirements.txt  고정 버전 (Python 3.12)
 ```
@@ -72,6 +79,7 @@ cd apps\yagu\batch                                # 수집기는 이 폴더에�
 python -m collector inspect <URL> [--filter]      # DB 없이 피드 하나 점검
 python -m collector run --dry-run [--feed-id N]   # DB 쓰기 없이 확인
 python -m collector run [--feed-id N]             # 실제 수집
+python -m processor tag-report [--days N]         # 쌓인 기사에 구단 태깅을 적용해 결과만 출력 (DB 읽기만)
 ```
 - 자동 수집: `.github/workflows/collect.yml` (매시 7·22·37·52분 + 수동 실행, Secret `DATABASE_URL`).
   - 실행 요청은 Supabase pg_cron이 한다 (006). GitHub schedule은 거의 실행되지 않아 백업으로만 둔다.
