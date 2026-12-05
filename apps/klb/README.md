@@ -39,3 +39,4 @@ python -m klb match --recheck-excluded 14   # 최근 14일 excluded 기사 다�
 - 수집 단계에서는 선수 매칭을 하지 않는다. 차단 도메인만 빼고 모두 `new`로 저장하고,
   매칭·후보 발견은 별도 `match` 작업이 한다 (TECH_SPEC 3-2, 2026-12-05 결정).
   워크플로에서 수집 다음 단계로 `python -m klb match`가 돈다 (매칭 없는 기사는 후보 발견까지).
+- 1단계 리포트·오매칭/누락 확인 표본: `tools/klb_stage1_report.sql` (조회만, SQL Editor에서 블록 하나씩, TECH_SPEC 14장).
