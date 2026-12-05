@@ -11,7 +11,8 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
 - 2단계: 처리 패키지 `apps/yagu/batch/processor/` (수집기와 분리). 12/3 승인 계획의 10회차를 따른다
   (묶기 = 글자 2-gram TF-IDF 후보 + 애매할 때만 Claude Haiku 판정, 한 소식 = 한 카드, 요약·판정 입력은 제목만).
   - 1회차 구단 기초 (12/5): team 10개(008), `config/team_aliases.yaml`, `processor/tagging.py`, `python -m processor tag-report`
-  - 다음: 2회차 유사도(textnorm·similarity, 임계값 분포 리포트) → 3회차 Claude 연결(`newscore.llm`) → 4회차 묶기 …
+  - 2회차 유사도 (12/5): `processor/textnorm.py`·`similarity.py`(글자 2-gram TF-IDF), `config/cluster_rules.yaml`, `python -m processor sim-report`
+  - 다음: 3회차 Claude 연결(`newscore.llm`) → 4회차 묶기 → 5회차 검수·임계값 조정 …
   - 첫 유료 API 호출 전에는 사용자 확인을 받는다.
 - **제외**: 웹 화면(Next.js, 예정 위치 `apps/yagu/web/`) — 요청이 없으면 만들지 않는다.
 - 개발 일정(TECH_SPEC 로드맵 기간)은 유지한다. 저작권 확인은 병행하며 베타 공개 전 조건으로만 둔다.
@@ -66,8 +67,10 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
 batch/
 ├─ collector/      __main__(명령), run(실행·종료 코드), policy(야구한줄 값·classify),
 │                  filters(야구 필터), inspect_feed(피드 점검), settings(.env·환경 변수)
-├─ processor/      2단계 처리 (수집기와 분리): __main__(명령), tagging(구단 태깅) — 이후 similarity·cluster·summarize
-├─ config/         filter_rules.yaml, url_rules.yaml, team_aliases.yaml(구단 별칭·해외야구 용어)
+├─ processor/      2단계 처리 (수집기와 분리): __main__(명령), tagging(구단 태깅),
+│                  textnorm(제목 정규화), similarity(TF-IDF 유사도·묶기 규칙 읽기) — 이후 cluster·summarize
+├─ config/         filter_rules.yaml, url_rules.yaml, team_aliases.yaml(구단 별칭·해외야구 용어),
+│                  cluster_rules.yaml(묶기 임계값·시간창)
 ├─ tests/          야구한줄 pytest (공통 모듈 테스트는 packages/newscore/tests)
 └─ requirements.txt  고정 버전 (Python 3.12)
 ```
@@ -80,6 +83,7 @@ python -m collector inspect <URL> [--filter]      # DB 없이 피드 하나 점�
 python -m collector run --dry-run [--feed-id N]   # DB 쓰기 없이 확인
 python -m collector run [--feed-id N]             # 실제 수집
 python -m processor tag-report [--days N]         # 쌓인 기사에 구단 태깅을 적용해 결과만 출력 (DB 읽기만)
+python -m processor sim-report [--days N]         # 제목 유사도 분포·표본 쌍·묶기 결과 추정 (DB 읽기만)
 ```
 - 자동 수집: `.github/workflows/collect.yml` (매시 7·22·37·52분 + 수동 실행, Secret `DATABASE_URL`).
   - 실행 요청은 Supabase pg_cron이 한다 (006). GitHub schedule은 거의 실행되지 않아 백업으로만 둔다.

@@ -12,7 +12,7 @@
 ```text
 ① 수집      언론사 RSS·구단 공지
 ② 정제      중복 URL·광고성 기사 제거, 야구 기사 필터(needs_filter 피드)
-③ 사건 묶기  제목 유사도(pg_trgm) + 시간창(예: 24시간)으로 사건 카드 생성
+③ 사건 묶기  제목 유사도(글자 2-gram TF-IDF) + 시간창(24시간), 애매하면 Claude Haiku 판정 → 사건 카드
 ④ 요약·태깅  한 줄 요약(Claude API), 구단·선수 태그
 ⑤ 이슈 연결  장기 이슈 타임라인에 추가
 ⑥ 게시      홈·팀 피드·검색 노출
@@ -39,7 +39,13 @@ batch_run: 배치 실행 기록 (수집·묶기·요약, API 토큰 사용량)
 
 **설계 원칙**
 
-1. **유사도는 pg_trgm으로 시작**: Claude API에는 임베딩(벡터 변환) 기능이 없어, 벡터 유사도를 쓰려면 별도 임베딩 서비스가 필요하다. MVP는 비용이 들지 않는 pg_trgm 제목 유사도(similarity)와 시간창(예: 24시간)으로 묶고, 정확도가 부족할 때 pgvector를 추가한다.
+1. **유사도는 글자 2-gram TF-IDF + 애매할 때만 AI 판정** (2026-12-03 결정, 12/5 구현): 처음 계획은 pg_trgm이었지만,
+   한글 제목 실측에서 같은 사건 쌍의 pg_trgm 유사도 평균이 0.066(무작위 0.016)으로 구분력이 낮았다.
+   그래서 제목을 정규화(`[포토]`·`[MD장충]` 같은 꼬리표·기호 제거)한 뒤 단어 안 글자 2-gram TF-IDF 코사인으로 점수를 매긴다
+   (IDF는 최근 7일 제목, 외부 라이브러리 없음, `apps/yagu/batch/processor/similarity.py`).
+   점수가 높으면 바로 묶고, 중간이면 후보 사건을 Claude Haiku에 넘겨 판정하고, 낮으면 새 사건으로 만든다.
+   임계값은 `apps/yagu/batch/config/cluster_rules.yaml`이고 `python -m processor sim-report`로 분포를 보며 조정한다.
+   Claude API에는 임베딩 기능이 없어 벡터 유사도(pgvector)는 쓰지 않는다.
 2. **URL 정규화**: utm 등 추적 파라미터와 모바일·PC 주소 차이를 정리한 뒤 sha256 해시(url_hash)를 만들어야 같은 기사가 두 번 수집되지 않는다. Google 뉴스 경유 링크는 원문 URL로 변환한다.
 3. **요약 재생성 기준**: 카드 생성 시 1회, 기사 수가 크게 늘었을 때(예: 3건→10건) 1회만 다시 만든다.
 4. **보관 정책**: rss_desc는 처리 후 일정 기간(예: 30일)이 지나면 비우고, article은 월 단위 파티셔닝을 고려한다.
@@ -106,9 +112,9 @@ https://news.google.com/rss/search?q=when:1d+site:sports.chosun.com+야구&hl=ko
 | 영역 | 선택안 | 비고 |
 | --- | --- | --- |
 | 프론트엔드 | Next.js (Vercel 배포) | 서버 렌더링으로 검색 노출(SEO)에 유리 |
-| DB | PostgreSQL (Supabase 등) | pg_trgm으로 제목 유사도 검색 (pgvector는 추후) |
+| DB | PostgreSQL (Supabase 등) | 확장 pg_trgm은 설치돼 있으나 묶기에는 쓰지 않음 (원칙 1) |
 | 수집 배치 | Python 스크립트 + GitHub Actions (실행 요청: Supabase pg_cron, 006) | 15분 간격 RSS 수집. GitHub schedule은 누락이 잦아 백업으로만 둠 |
-| 중복 묶기 | 제목 유사도(pg_trgm) + 시간창(예: 24시간) | 임계값은 실제 데이터로 튜닝 |
+| 중복 묶기 | 제목 글자 2-gram TF-IDF + 시간창(24시간) + 애매할 때 Claude Haiku 판정 | 임계값은 `config/cluster_rules.yaml`, `sim-report`로 튜닝 |
 | 요약·태깅 | Claude API (제목·RSS 설명문 기반) | 구단·선수·이슈 태그 부여 |
 | 분석·광고 | GA4, 구글 애드센스 | |
 
