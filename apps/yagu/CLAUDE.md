@@ -14,7 +14,10 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
   - 2회차 유사도 (12/5): `processor/textnorm.py`·`similarity.py`(글자 2-gram TF-IDF), `config/cluster_rules.yaml`, `python -m processor sim-report`
   - 3회차 Claude 연결 (12/5): 공통 `newscore.llm`(ask_json), `anthropic==2.17.0`, `python -m processor llm-check [--send]`.
     모델·effort·max_tokens는 `config/cluster_rules.yaml` (claude-haiku-5-5, low, 2048).
-  - 다음: 4회차 묶기(cluster.py + --dry-run) → 5회차 검수·임계값 조정 …
+  - 4회차 묶기 (12/5): `processor/cluster.py`(판정, DB 없음)·`processor/store.py`(story·article·story_team 쓰기, 기사당 트랜잭션),
+    `python -m processor cluster [--dry-run] [--ai] [--limit N]`. 해외야구 = team 99 'OVERSEAS'(009, 가짜 구단 행), [포토]도 다른 기사처럼 묶기 (12/5 사용자 결정).
+    첫 dry-run(589건): 바로 묶기 13% / 새 사건 17% / AI 판정 필요 70%. 실제 실행(운영 DB 쓰기)은 009 적용 후 사용자 확인을 받고 한다.
+  - 다음: 5회차 검수·임계값 조정 …
   - 유료 API 호출은 사용자 확인 후에만 한다 (`llm-check`도 `--send`를 줄 때만 호출).
   - **베타까지는 동작 여부만 확인하고 토큰 상한은 만들지 않는다** (2026-12-05 사용자 결정, 베타 테스트 이후 검토).
   - 인증: 로컬은 `ant auth login`(권장) 또는 `.env`의 `ANTHROPIC_API_KEY`. Actions는 8회차에 Secret `ANTHROPIC_API_KEY`.
@@ -33,7 +36,9 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
 - PostgreSQL (Supabase 무료), 확장 pg_trgm. 접속은 Session pooler(IPv4) URL → `DATABASE_URL`
   (TECH_SPEC 13장의 `YAGU_DATABASE_URL`이 아니라 운영 중인 이름을 유지한다).
 - 스키마: `public` (설정 `YAGU_DB_SCHEMA`, 기본 public, 2026-12-04 확인).
-- 마이그레이션: `db/yagu/migrations/` 001~007 적용됨. 008(KBO 10개 구단, 데이터만)은 작성됨·적용 전 (12/5). 새 번호는 009부터.
+- 마이그레이션: `db/yagu/migrations/` 001~007 적용됨. 008(KBO 10개 구단, 데이터만) 적용됨 (12/5).
+  009(해외야구 가짜 구단 행 team_id 99, 데이터만)는 작성됨·적용 전 (12/5). 새 번호는 010부터.
+  - 구단 목록을 읽는 화면·쿼리는 team_id 99(OVERSEAS)를 뺀다.
   - 006은 확장 pg_cron·pg_net과 예약 작업 `yagu-collect-dispatch` (public 테이블 변경 없음).
   - 007은 `feed.last_fetched_at` 추가 (newscore 계약 컬럼). 12/5 newscore 변경 이후 수집을 시도할 때마다 기록된다 (성공·실패 모두, 판정에는 쓰지 않음).
   - 003의 'not_modified'가 varchar(10)을 넘어 004로 고친 일이 있다 → 새 CHECK 값은 컬럼 길이부터 확인.
@@ -72,7 +77,8 @@ batch/
 ├─ collector/      __main__(명령), run(실행·종료 코드), policy(야구한줄 값·classify),
 │                  filters(야구 필터), inspect_feed(피드 점검), settings(.env·환경 변수)
 ├─ processor/      2단계 처리 (수집기와 분리): __main__(명령), tagging(구단 태깅),
-│                  textnorm(제목 정규화), similarity(TF-IDF 유사도·묶기 규칙 읽기) — 이후 cluster·summarize
+│                  textnorm(제목 정규화), similarity(TF-IDF 유사도·묶기 규칙 읽기),
+│                  cluster(묶기 판정·Claude 판정기), store(묶기 DB 쓰기) — 이후 summarize
 ├─ config/         filter_rules.yaml, url_rules.yaml, team_aliases.yaml(구단 별칭·해외야구 용어),
 │                  cluster_rules.yaml(묶기 임계값·시간창)
 ├─ tests/          야구한줄 pytest (공통 모듈 테스트는 packages/newscore/tests)
@@ -89,6 +95,8 @@ python -m collector run [--feed-id N]             # 실제 수집
 python -m processor tag-report [--days N]         # 쌓인 기사에 구단 태깅을 적용해 결과만 출력 (DB 읽기만)
 python -m processor sim-report [--days N]         # 제목 유사도 분포·표본 쌍·묶기 결과 추정 (DB 읽기만)
 python -m processor llm-check [--send]            # Claude 연결 확인 (--send 없으면 보낼 내용만, 있으면 1회 호출·소액 과금)
+python -m processor cluster --dry-run [--ai] [--limit N]   # 묶기 결과만 출력 (DB 읽기만, --ai면 Claude 판정 호출)
+python -m processor cluster [--limit N]           # 실제 묶기 (운영 DB 쓰기 + Claude 판정, 사용자 확인 후)
 ```
 - 자동 수집: `.github/workflows/collect.yml` (매시 7·22·37·52분 + 수동 실행, Secret `DATABASE_URL`).
   - 실행 요청은 Supabase pg_cron이 한다 (006). GitHub schedule은 거의 실행되지 않아 백업으로만 둔다.

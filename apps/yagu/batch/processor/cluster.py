@@ -1,0 +1,190 @@
+"""사건 묶기 판정 (2단계 4회차). DB 없이 동작하는 부분만 둔다 — DB 읽기·쓰기는 processor/store.py.
+
+흐름 (config/cluster_rules.yaml, 12/3 계획):
+  기사를 발행 순서로 하나씩 본다. 후보 사건 = 마지막 기사와의 시간 차이가 window_hours 안인 사건.
+  사건 점수 = 그 사건에 속한 기사 제목들과의 TF-IDF 코사인 중 최고값.
+    점수 >= assign_threshold                → 그 사건에 바로 붙인다 (assign)
+    ai_threshold <= 점수 < assign_threshold → 상위 max_candidates개 사건을 판정기(Claude)에 묻는다 (ai_assign / ai_new)
+    점수 < ai_threshold                     → 새 사건 (new)
+  판정기가 실패하면(LlmError 등) 그 기사는 묶지 않고 남겨 둔다 (pending → 다음 실행에서 다시).
+  판정기가 없으면(dry-run에서 --ai 없음) AI 구간 기사는 임시로 새 사건으로 두고 ai_needed로 표시한다.
+
+한 소식 = 한 카드 (12/3). [포토] 기사도 다른 기사처럼 묶는다 (12/5 사용자 결정).
+구단 태그: 기사 제목 태깅(tagging.tag_title)의 구단을 사건에 모은다. 해외야구(scope overseas)는 가짜 구단 행
+overseas_team_id(99)로 표시한다 (12/5 사용자 결정, db/yagu/migrations/009).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Callable
+
+from processor.similarity import ClusterRules, TfidfModel, Vector, cosine
+from processor.tagging import TagRules, tag_title
+
+# 판정기: (새 기사 제목, 후보 사건들의 제목 목록) → (고른 후보 번호 0-based 또는 None, tokens_in, tokens_out)
+Judge = Callable[[str, list[list[str]]], tuple[int | None, int, int]]
+
+TITLES_PER_CANDIDATE = 3     # 판정 질문에 넣는 사건당 제목 수 (최근 것부터)
+
+
+@dataclass
+class Story:
+    key: int                          # DB story_id (기존 사건) 또는 음수 임시 번호 (이번 실행에서 만든 사건)
+    headline: str
+    rep_article_id: int | None
+    first_at: datetime
+    last_at: datetime
+    titles: list[str] = field(default_factory=list)
+    vectors: list[Vector] = field(default_factory=list)
+    article_ids: list[int] = field(default_factory=list)   # 이번 실행에서 붙인 기사
+    teams: set[str] = field(default_factory=set)            # 구단 코드 (+ OVERSEAS)
+    is_new: bool = False
+
+    def add(self, article_id: int, title: str, vector: Vector, published_at: datetime) -> None:
+        self.titles.append(title)
+        self.vectors.append(vector)
+        self.article_ids.append(article_id)
+        self.first_at = min(self.first_at, published_at)
+        self.last_at = max(self.last_at, published_at)
+
+    def score(self, vector: Vector) -> float:
+        return max((cosine(vector, v) for v in self.vectors), default=0.0)
+
+
+@dataclass(frozen=True)
+class Decision:
+    article_id: int
+    action: str              # assign / ai_assign / ai_new / new / ai_needed / pending
+    story_key: int | None    # pending이면 None
+    score: float             # 가장 높은 후보 점수 (후보가 없으면 0)
+    teams: tuple[str, ...]   # 이 기사의 구단 태그 (OVERSEAS 포함)
+    note: str = ""           # 판정 오류 등
+
+    @property
+    def clustered(self) -> bool:
+        return self.action != "pending"
+
+
+OVERSEAS = "OVERSEAS"        # 해외야구 태그 코드 (team.code, migrations/009)
+
+
+def article_teams(title: str, tag_rules: TagRules | None = None) -> tuple[str, ...]:
+    """기사 제목 → 구단 코드. 구단이 없고 해외야구 용어만 있으면 OVERSEAS."""
+    tag = tag_title(title, tag_rules)
+    if tag.teams:
+        return tag.teams
+    if tag.scope == "overseas":
+        return (OVERSEAS,)
+    return ()
+
+
+class Clusterer:
+    """기사를 하나씩 받아 사건에 붙이거나 새 사건을 만든다 (메모리 안에서만)."""
+
+    def __init__(self, rules: ClusterRules, model: TfidfModel, stories: list[Story] | None = None,
+                 judge: Judge | None = None, tag_rules: TagRules | None = None):
+        self.rules = rules
+        self.model = model
+        self.stories: list[Story] = list(stories or [])
+        self.judge = judge
+        self.tag_rules = tag_rules
+        self.tokens_in = 0
+        self.tokens_out = 0
+        self._next_key = -1
+
+    def candidates(self, vector: Vector, published_at: datetime) -> list[tuple[float, Story]]:
+        """시간창 안의 사건을 점수 높은 순으로 (점수 0 제외)."""
+        window = timedelta(hours=self.rules.window_hours)
+        scored = []
+        for s in self.stories:
+            if abs(published_at - s.last_at) <= window:
+                sc = s.score(vector)
+                if sc > 0:
+                    scored.append((sc, s))
+        scored.sort(key=lambda x: (-x[0], x[1].key))
+        return scored
+
+    def _new_story(self, article_id: int, title: str, vector: Vector, published_at: datetime) -> Story:
+        s = Story(key=self._next_key, headline=title, rep_article_id=article_id,
+                  first_at=published_at, last_at=published_at, is_new=True)
+        self._next_key -= 1
+        s.add(article_id, title, vector, published_at)
+        self.stories.append(s)
+        return s
+
+    def process(self, article_id: int, title: str, published_at: datetime) -> Decision:
+        vector = self.model.vector(title)
+        teams = article_teams(title, self.tag_rules)
+        cands = self.candidates(vector, published_at)
+        best = cands[0][0] if cands else 0.0
+
+        def attach(story: Story, action: str, note: str = "") -> Decision:
+            if action in ("assign", "ai_assign"):        # 새 사건은 _new_story에서 이미 넣었다
+                story.add(article_id, title, vector, published_at)
+            story.teams.update(teams)
+            return Decision(article_id, action, story.key, best, teams, note)
+
+        if best >= self.rules.assign_threshold:
+            return attach(cands[0][1], "assign")
+
+        ai_cands = [s for sc, s in cands if sc >= self.rules.ai_threshold][: self.rules.max_candidates]
+        if ai_cands:
+            if self.judge is None:
+                s = self._new_story(article_id, title, vector, published_at)
+                return attach(s, "ai_needed")
+            try:
+                choice, t_in, t_out = self.judge(title, [s.titles[-TITLES_PER_CANDIDATE:][::-1] for s in ai_cands])
+            except Exception as e:   # 판정 실패 → 묶지 않고 다음 실행에서 다시
+                return Decision(article_id, "pending", None, best, teams, f"{type(e).__name__}: {e}")
+            self.tokens_in += t_in
+            self.tokens_out += t_out
+            if choice is not None:
+                return attach(ai_cands[choice], "ai_assign")
+            s = self._new_story(article_id, title, vector, published_at)
+            return attach(s, "ai_new")
+
+        s = self._new_story(article_id, title, vector, published_at)
+        return attach(s, "new")
+
+
+# --- Claude 판정기 ----------------------------------------------------------------
+
+JUDGE_SYSTEM = (
+    "너는 KBO 야구 뉴스 편집자다. 새 기사 제목이 후보 사건 중 어느 것과 같은 소식"
+    "(같은 사건·계약·발표·경기·행사)을 다루는지 고른다. 같은 선수나 구단이 나와도 다른 소식이면 고르지 않는다. "
+    "제목에 있는 사실만 보고 판단한다. 맞는 사건이 없으면 match를 0으로 한다. 이유는 한국어 한 문장."
+)
+JUDGE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "match": {"type": "integer"},     # 0 = 없음, 1~N = 후보 번호
+        "reason": {"type": "string"},
+    },
+    "required": ["match", "reason"],
+    "additionalProperties": False,
+}
+
+
+def judge_prompt(title: str, candidates: list[list[str]]) -> str:
+    lines = [f"새 기사: {title}", "", "후보 사건 (사건마다 이미 묶인 기사 제목):"]
+    for n, titles in enumerate(candidates, 1):
+        lines.append(f"{n}. " + " / ".join(titles))
+    lines += ["", "새 기사와 같은 소식인 후보 번호를 고르고, 없으면 0."]
+    return "\n".join(lines)
+
+
+def make_llm_judge(client, rules: ClusterRules) -> Judge:
+    """newscore.llm으로 Claude에 묻는 판정기."""
+    from newscore.llm import LlmError, ask_json
+
+    def judge(title: str, candidates: list[list[str]]) -> tuple[int | None, int, int]:
+        r = ask_json(client, model=rules.llm_model, system=JUDGE_SYSTEM, user=judge_prompt(title, candidates),
+                     schema=JUDGE_SCHEMA, max_tokens=rules.llm_max_tokens, effort=rules.llm_effort)
+        match = r.data.get("match")
+        if not isinstance(match, int) or isinstance(match, bool) or not 0 <= match <= len(candidates):
+            raise LlmError(f"match 값이 범위 밖: {match!r} (후보 {len(candidates)}개)")
+        return (match - 1 if match else None), r.tokens_in, r.tokens_out
+
+    return judge

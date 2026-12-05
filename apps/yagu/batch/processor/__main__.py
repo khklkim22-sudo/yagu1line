@@ -6,6 +6,9 @@
       제목 유사도(TF-IDF) 점수 분포와 구간별 표본 쌍, 묶기 결과(바로 묶기 / AI 판정 / 새 사건) 추정 (DB 읽기만).
   python -m processor llm-check [--send]
       Claude 연결 확인: 실제 제목 2쌍을 "같은 소식인가" 판정 요청 1번. --send가 없으면 보낼 내용만 출력 (API 호출 없음).
+  python -m processor cluster [--dry-run] [--ai] [--limit N] [--samples N]
+      묶이지 않은 기사(status new)를 사건(story)으로 묶는다. --dry-run은 DB 읽기만 하고 결과를 출력한다.
+      dry-run에서 --ai를 주면 애매한 기사는 Claude에 실제로 묻는다 (소액 과금). 실제 실행은 항상 Claude 판정을 쓴다.
 """
 
 from __future__ import annotations
@@ -256,6 +259,126 @@ def llm_check(send: bool) -> int:
     return 0
 
 
+_ACTION_KO = {"assign": "바로 묶기", "ai_assign": "AI → 기존 사건", "ai_new": "AI → 새 사건",
+              "new": "새 사건", "ai_needed": "AI 판정 필요(임시 새 사건)", "pending": "보류(판정 실패)"}
+
+
+def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int) -> int:
+    from datetime import datetime as _dt
+
+    from newscore import batchlog
+    from newscore import store as ns_store
+
+    from collector.settings import get_settings
+    from processor import store
+    from processor.cluster import OVERSEAS, Clusterer, make_llm_judge
+    from processor.similarity import TfidfModel, load_cluster_rules
+
+    rules = load_cluster_rules()
+    settings = get_settings()
+    if not settings.database_url:
+        print("DATABASE_URL이 없습니다. 저장소 최상위 .env를 확인하세요.")
+        return 1
+    schema = settings.db_schema
+    use_ai = use_ai or not dry_run
+    with ns_store.connect(settings.database_url, application_name="yagu-cluster") as conn:
+        if dry_run:
+            conn.read_only = True
+        team_ids = store.load_team_ids(conn, schema)
+        if not dry_run and OVERSEAS not in team_ids:
+            print("team에 OVERSEAS(해외야구) 행이 없습니다. db/yagu/migrations/009를 먼저 적용하세요.")
+            return 1
+        articles = store.load_new_articles(conn, schema, limit)
+        if not articles:
+            print("묶을 기사(status new)가 없습니다.")
+            return 0
+        window = timedelta(hours=rules.window_hours)
+        stories = store.load_window_stories(conn, schema, articles[0][2] - window)
+        idf_rows = dict(store.load_idf_titles(conn, schema, rules.idf_days))
+        idf_rows.update({a[0]: a[1] for a in articles})
+        model = TfidfModel(idf_rows.values())
+        for s in stories:
+            s.vectors = [model.vector(t) for t in s.titles]
+
+        judge = None
+        if use_ai:
+            from newscore.llm import make_client
+            judge = make_llm_judge(make_client(), rules)
+        clusterer = Clusterer(rules, model, stories, judge=judge)
+
+        run_id = None
+        if not dry_run:
+            run_id = batchlog.start_batch_run(conn, schema, "cluster")
+            conn.commit()
+        decisions, saved, skipped = [], 0, 0
+        key_to_id: dict[int, int] = {}
+        by_key = {s.key: s for s in stories}
+        try:
+            for article_id, title, published_at in articles:
+                d = clusterer.process(article_id, title, published_at)
+                decisions.append(d)
+                if d.story_key is not None and d.story_key not in by_key:
+                    by_key[d.story_key] = next(s for s in clusterer.stories if s.key == d.story_key)
+                if not dry_run and d.clustered:
+                    if store.save_decision(conn, schema, d, by_key[d.story_key], published_at, team_ids, key_to_id):
+                        saved += 1
+                    else:
+                        skipped += 1
+        except Exception as e:
+            if run_id is not None:
+                conn.rollback()
+                batchlog.finish_batch_run(conn, schema, run_id, "failed", item_count=saved,
+                                          error_msg=f"{type(e).__name__}: {e}"[:1000],
+                                          tokens_in=clusterer.tokens_in, tokens_out=clusterer.tokens_out)
+                conn.commit()
+            raise
+        if run_id is not None:
+            batchlog.finish_batch_run(conn, schema, run_id, "success", item_count=saved,
+                                      tokens_in=clusterer.tokens_in, tokens_out=clusterer.tokens_out)
+            conn.commit()
+
+    # --- 결과 출력 ---
+    counts = Counter(d.action for d in decisions)
+    span = f"{articles[0][2].astimezone(KST):%m-%d %H:%M} ~ {articles[-1][2].astimezone(KST):%m-%d %H:%M} KST"
+    print(f"{'[dry-run] ' if dry_run else ''}기사 {len(articles)}건 ({span}), 기존 사건 {len(stories)}개, "
+          f"Claude 판정 {'사용' if use_ai else '안 함'}")
+    for action in _ACTION_KO:
+        if counts[action]:
+            print(f"  {_ACTION_KO[action]:<22} {counts[action]:>5}건  {counts[action] / len(decisions):6.1%}")
+    if use_ai:
+        print(f"  토큰: 입력 {clusterer.tokens_in} / 출력 {clusterer.tokens_out}")
+    touched = [s for s in clusterer.stories if s.article_ids]
+    new_stories = [s for s in touched if s.is_new]
+    multi = sorted((s for s in touched if len(s.titles) > 1), key=lambda s: (-len(s.titles), s.first_at))
+    print(f"  사건: 새로 {len(new_stories)}개, 기사 2건 이상 {len(multi)}개, "
+          f"해외야구 태그 {sum(1 for s in touched if OVERSEAS in s.teams)}개")
+    if not dry_run:
+        print(f"  DB 저장: 기사 {saved}건 묶음, 이미 묶여 건너뜀 {skipped}건")
+    for d in decisions:
+        if d.action == "pending":
+            print(f"  보류 article {d.article_id}: {d.note}")
+    if samples:
+        print(f"\n■ 기사가 많은 사건 (상위 {samples}개)")
+        for s in multi[:samples]:
+            teams = ",".join(sorted(s.teams)) or "-"
+            print(f"  [{len(s.titles)}건 · {teams}] {s.headline}")
+            for t in s.titles[1:5]:
+                print(f"      · {t}")
+            if len(s.titles) > 5:
+                print(f"      · … 외 {len(s.titles) - 5}건")
+        ai = [d for d in decisions if d.action in ("ai_assign", "ai_new")]
+        if ai:
+            titles = {a[0]: a[1] for a in articles}
+            heads = {s.key: s.headline for s in clusterer.stories}
+            print(f"\n■ Claude 판정 표본 (최대 {samples}건)")
+            for d in ai[:samples]:
+                where = f"→ {heads.get(d.story_key)}" if d.action == "ai_assign" else "→ 새 사건"
+                print(f"  ({d.score:.2f}) {titles[d.article_id]}\n        {where}")
+    if dry_run:
+        print("\nDB 변경 없음 (dry-run).")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -269,7 +392,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--samples", type=int, default=6, help="점수 구간마다 보여 줄 쌍 수 (기본 6, 0이면 생략)")
     p = sub.add_parser("llm-check", help="Claude 연결 확인 (제목 2쌍 판정 1번, --send 없으면 보낼 내용만 출력)")
     p.add_argument("--send", action="store_true", help="실제로 API를 호출한다 (소액 과금)")
+    p = sub.add_parser("cluster", help="묶이지 않은 기사를 사건으로 묶는다 (--dry-run은 DB 읽기만)")
+    p.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 결과만 출력")
+    p.add_argument("--ai", action="store_true", help="dry-run에서도 애매한 기사를 Claude에 묻는다 (소액 과금)")
+    p.add_argument("--limit", type=int, help="이번에 처리할 기사 수 (발행 순, 기본: 전부)")
+    p.add_argument("--samples", type=int, default=10, help="보여 줄 사건·판정 표본 수 (기본 10, 0이면 생략)")
     args = parser.parse_args(argv)
+    if args.command == "cluster":
+        return cluster_command(args.dry_run, args.ai, args.limit, args.samples)
     if args.command == "llm-check":
         return llm_check(args.send)
     if args.command == "tag-report":
