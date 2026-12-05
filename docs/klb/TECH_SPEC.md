@@ -483,6 +483,18 @@ GitHub Actions 스케줄은 정시보다 늦게 실행될 수 있다. `batch_run
 | excluded 기사 | 14일 후 삭제 |
 | article 전체 | 행 수가 커지면 월 단위 파티셔닝 검토 |
 
+**보관 구현 (2026-12-05)**
+- 명령 `python -m klb retention [--dry-run]` (`apps/klb/batch/klb/retention.py`). 기간 값은 `policy.RETENTION_*`.
+  한 트랜잭션, 기준은 DB `now()`와 `collected_at`(기사)·`started_at`(batch_run). 실행 기록은 batch_run `job_name = 'retention'`.
+- **재저장 방지 [결정]:** 지운 excluded 기사가 피드에 남아 있으면 url_hash가 없어 다시 저장된다
+  (12/5 점검: kicker 구단 피드 약 15일치, MLB.com은 몇 년 전 항목도 있음).
+  → 수집 단계 classify에서 **발행 13일 넘은 항목은 저장하지 않는다** (`policy.MAX_ITEM_AGE`, 보관 14일보다 짧게).
+  발행 시각을 해석하지 못한 항목은 저장한다.
+- 적용 순서: 1단계 7일 측정(12/5~12/12) 동안 수집 규칙을 바꾸지 않으려고 `MAX_ITEM_AGE_ENABLED = False`로 둔다.
+  12/12 판정 뒤 ① 스위치를 켜고 ② 워크플로에 하루 한 번 retention 단계를 붙인다 (11장 Actions 시간 영향을 그때 적는다).
+  첫 삭제 대상은 12/19 (excluded 14일), rss_desc는 1/4, batch_run은 3/5부터 생긴다.
+- 영향: 14장 ⑧ 누락 표본(excluded)과 ① 일별 excluded 수는 삭제 뒤에는 다시 뽑을 수 없다 → 1단계 판정은 12/19 전에 끝낸다.
+
 **알림 조건 [결정]**
 - 피드 연속 실패 5회
 - 배치 작업 실패

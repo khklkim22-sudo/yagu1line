@@ -39,7 +39,7 @@
 packages/newscore/   공통 Python 패키지 (서비스 로직을 넣지 않는다) — newscore/, tests/
 apps/yagu/batch/     야구한줄 수집 배치 — collector/, config/, tests/, requirements.txt
 apps/yagu/web/       야구한줄 웹 (아직 없음)
-apps/klb/batch/      코리안리거 배치 — klb/(collect, match+후보), config/, tests/, requirements.txt (web/은 아직 없음)
+apps/klb/batch/      코리안리거 배치 — klb/(collect, match+후보, retention), config/, tests/, requirements.txt (web/은 아직 없음)
 db/yagu/migrations/  야구한줄 마이그레이션 (001~007 적용됨)
 db/klb/migrations/   코리안리거 마이그레이션 (001~008 적용됨)
 docs/                공통 문서 (newscore-contract.md)
@@ -100,6 +100,7 @@ cd ..\..\..
 # 코리안리거 수집 (dry-run, DB 쓰기 없음, KLB_DATABASE_URL 사용) — apps/klb/batch에서 실행
 cd apps\klb\batch
 python -m klb collect --dry-run
+python -m klb retention --dry-run   # 보관 대상 건수만 (자동 실행은 12/12 판정 뒤 붙인다, apps/klb/README.md)
 cd ..\..\..
 
 # 코리안리거 스키마·시드·역할: db/klb/migrations/ 파일을 Supabase SQL Editor에서 번호 순서대로 실행한다

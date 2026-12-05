@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 from urllib.parse import urlsplit
 
@@ -39,6 +39,18 @@ MATCH_LIMIT = 500
 
 URL_RULES_PATH = CONFIG_DIR / "url_rules.yaml"
 
+# 보관 기간 (TECH_SPEC 12장 [결정]). python -m klb retention 이 쓴다. 기준은 collected_at / started_at.
+RETENTION_EXCLUDED_DAYS = 14      # excluded 기사 삭제
+RETENTION_RSS_DESC_DAYS = 30      # article.rss_desc → NULL
+RETENTION_BATCH_RUN_DAYS = 90     # batch_run 삭제
+
+# 수집할 때 발행된 지 이 기간이 넘은 항목은 저장하지 않는다 (2026-12-05 결정, TECH_SPEC 12장).
+# excluded 기사를 14일 뒤 지워도 피드에 남아 있으면 url_hash가 없어 다시 저장되기 때문에,
+# 보관 기간보다 짧게 잡아 "삭제 → 재저장" 고리를 끊는다 (kicker 구단 피드 ~15일치, MLB.com은 몇 년 전 항목도 있음).
+MAX_ITEM_AGE = timedelta(days=13)
+# 1단계 7일 측정(12/5~12/12) 도중 수집 규칙을 바꾸지 않으려고 꺼 둔다. 12/12 판정 뒤 True로 바꾼다.
+MAX_ITEM_AGE_ENABLED = False
+
 
 def url_rules() -> dict:
     """klb URL 정규화 규칙 (TECH_SPEC 6장: 접두·/amp 제거 방식). 바꾸면 url_hash가 바뀐다."""
@@ -46,8 +58,8 @@ def url_rules() -> dict:
 
 
 # ---------------------------------------------------------------------------
-# classify: 수집 단계에서는 차단 도메인만 뺀다 (TECH_SPEC 3-2, 2026-12-05 결정)
-#           선수 매칭·후보 발견은 별도 match 작업이 한다.
+# classify: 수집 단계에서는 차단 도메인과 (켜져 있으면) 너무 오래된 항목만 뺀다
+#           (TECH_SPEC 3-2, 12장, 2026-12-05 결정). 선수 매칭·후보 발견은 별도 match 작업이 한다.
 # ---------------------------------------------------------------------------
 
 def _host(url: str) -> str:
@@ -61,12 +73,29 @@ def is_blocked(url: str, blocked_domains: set[str]) -> bool:
     return any(host == d or host.endswith("." + d) for d in blocked_domains)
 
 
-def make_classify(blocked_domains: set[str]) -> Callable[[Item], str]:
-    """수집 시작 때 읽은 차단 목록으로 classify를 만든다."""
+def is_too_old(item: Item, now: datetime, max_age: timedelta) -> bool:
+    """발행 시각이 now보다 max_age 넘게 이전이면 True. 발행 시각이 없으면(해석 실패) False → 저장한다."""
+    return item.published_at is not None and item.published_at < now - max_age
+
+
+def make_classify(blocked_domains: set[str], *, now: datetime | None = None,
+                  max_age: timedelta | None = None) -> Callable[[Item], str]:
+    """수집 시작 때 읽은 차단 목록으로 classify를 만든다.
+
+    max_age를 주면 그보다 오래된 항목도 exclude (저장하지 않음). 기본은 MAX_ITEM_AGE_ENABLED일 때만 MAX_ITEM_AGE.
+    now는 시험용. 기본은 classify를 만드는 시각(수집 시작)이다.
+    """
     blocked = {d.lower().strip() for d in blocked_domains if d and d.strip()}
+    if max_age is None and MAX_ITEM_AGE_ENABLED:
+        max_age = MAX_ITEM_AGE
+    now = now or datetime.now(timezone.utc)
 
     def classify(item: Item) -> str:
-        return "exclude" if is_blocked(item.url, blocked) else "keep"
+        if is_blocked(item.url, blocked):
+            return "exclude"
+        if max_age is not None and is_too_old(item, now, max_age):
+            return "exclude"
+        return "keep"
 
     return classify
 

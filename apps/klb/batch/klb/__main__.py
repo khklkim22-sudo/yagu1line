@@ -2,6 +2,7 @@
 
   python -m klb collect [--dry-run] [--feed-id N]
   python -m klb match   [--dry-run] [--limit N] [--recheck-excluded DAYS]
+  python -m klb retention [--dry-run]
 """
 
 from __future__ import annotations
@@ -28,6 +29,9 @@ def main(argv: list[str] | None = None) -> int:
     p_match.add_argument("--recheck-excluded", type=int, metavar="DAYS",
                          help="new 대신 최근 DAYS일에 수집한 excluded 기사를 다시 본다 (별칭 추가·후보 승인 뒤 수동 실행)")
 
+    p_ret = sub.add_parser("retention", help="보관 기간이 지난 데이터 정리 (excluded 14일 삭제, rss_desc 30일 NULL, batch_run 90일 삭제)")
+    p_ret.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 대상 건수만 출력")
+
     args = parser.parse_args(argv)
 
     if args.command == "collect":
@@ -36,6 +40,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "match":
         from klb.match_job import run_match
         return run_match(dry_run=args.dry_run, limit=args.limit, recheck_days=args.recheck_excluded)
+    if args.command == "retention":
+        from klb.retention import run_retention
+        return run_retention(dry_run=args.dry_run)
     return 2
 
 
