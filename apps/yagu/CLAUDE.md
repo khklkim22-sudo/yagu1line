@@ -25,7 +25,7 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
 - 스키마: `public` (설정 `YAGU_DB_SCHEMA`, 기본 public, 2026-12-04 확인).
 - 마이그레이션: `db/yagu/migrations/` 001~007 적용됨. 새 번호는 008부터.
   - 006은 확장 pg_cron·pg_net과 예약 작업 `yagu-collect-dispatch` (public 테이블 변경 없음).
-  - 007은 `feed.last_fetched_at` 추가 (newscore 계약 컬럼, 값은 klb 1단계에서 newscore가 기록 시작 전까지 NULL).
+  - 007은 `feed.last_fetched_at` 추가 (newscore 계약 컬럼). 12/5 newscore 변경 이후 수집을 시도할 때마다 기록된다 (성공·실패 모두, 판정에는 쓰지 않음).
   - 003의 'not_modified'가 varchar(10)을 넘어 004로 고친 일이 있다 → 새 CHECK 값은 컬럼 길이부터 확인.
 - newscore 계약과 다른 컬럼은 `docs/newscore-contract.md` 참고 (0단계에서는 스키마를 바꾸지 않기로 함).
 
@@ -33,7 +33,7 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
 - 공통 수집 루프는 `packages/newscore`, 야구한줄 값과 판단은 `apps/yagu/batch/collector/policy.py`.
 - 대상 피드: `feed.is_active = true`이고 `last_success_at + fetch_interval - 5분`이 지난 것 (Actions 지연 대비 여유 5분).
 - 조건부 요청(ETag / Last-Modified). 200·304 = 성공 → `last_success_at`, `last_http_status` 갱신, `fail_count = 0`.
-  실패 → `fail_count + 1`. 피드 하나가 실패해도 나머지는 계속 수집한다. 연속 3회 실패면 종료 코드 1.
+  실패 → `fail_count + 1`. 성공·실패 모두 `last_fetched_at` = 시도 시각. 피드 하나가 실패해도 나머지는 계속 수집한다. 연속 3회 실패면 종료 코드 1.
 - 중복 방지: URL 정규화(추적 파라미터 제거, 호스트 별칭) → sha256 → `url_hash`, `ON CONFLICT DO NOTHING`.
   규칙은 `apps/yagu/batch/config/url_rules.yaml` (www 유지 방식). **바꾸면 url_hash가 바뀌어 기사가 다시 저장된다** → 제안 먼저.
 - `needs_filter = true` 피드: `apps/yagu/batch/config/filter_rules.yaml` 규칙(URL 섹션 경로·RSS 카테고리)으로 야구 기사만 남긴다

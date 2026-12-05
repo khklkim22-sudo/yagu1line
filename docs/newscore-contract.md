@@ -1,6 +1,6 @@
 # newscore 계약 (공통 모듈이 읽고 쓰는 것)
 
-- 기준: `packages/newscore` 0.1.0 (2026-12-04, 0단계)
+- 기준: `packages/newscore` 0.1.0 (2026-12-04, 0단계) + klb 1단계 3회차 확장 (2026-12-05)
 - 관련: `docs/klb/TECH_SPEC.md` 3장(공통 모듈), 6장(URL 정규화), 13장(환경 변수)
 - 이 문서의 컬럼·인터페이스를 바꾸면 **두 서비스 스키마와 이 문서를 함께 고친다** (최상위 CLAUDE.md 4번).
 
@@ -34,6 +34,7 @@ result.exit_code          # 연속 실패가 alert_fail_count 이상인 피드�
 | `job_name` | `'collect'` | 기본값 |
 | `feed_extra_columns` | `()` | `('needs_filter',)` |
 | `dry_run`, `feed_id` | `False`, `None` | 명령줄 옵션 |
+| `due_feed_ids` | `None` (기본 판정) | 넘기지 않음. klb는 `(conn, schema) → [feed_id…]` 함수로 league_window 주기(TECH_SPEC 4-2) 판정을 넘긴다. `feed_id`가 있으면 부르지 않는다 |
 | `notifier` | `ConsoleNotifier` (로그 출력) | 기본값 (종료 코드 1 → GitHub 실패 메일) |
 
 ### Item (classify에 넘기는 기사 항목)
@@ -46,7 +47,7 @@ result.exit_code          # 연속 실패가 alert_fail_count 이상인 피드�
 | published_at | ✔ | UTC aware datetime. 해석 실패면 None (적재 시 DB 시각으로 대체) |
 | source_name | ✔ | feed → source.name |
 | source_url | ✔ | RSS `<source url>` (Google 뉴스 경유 피드의 원 매체). 없으면 None |
-| lang | ✔ | 지금은 None (klb 1단계에서 feed.lang 연결 예정) |
+| lang | ✔ | 지금은 None. klb도 수집 단계에서는 쓰지 않고, 매칭 작업이 `feed.lang`을 조인해 읽는다 (12/5 결정). `article.lang` 저장이 필요해지면 다시 정한다 |
 | categories | **추가** | RSS `<category>` 값. 야구한줄 일간스포츠 필터가 이 값으로 판정한다 |
 | feed_id | **추가** | 수집 경로 |
 | feed_attrs | **추가** | `feed_extra_columns`로 읽은 서비스 전용 feed 컬럼 (야구한줄: needs_filter) |
@@ -55,14 +56,16 @@ result.exit_code          # 연속 실패가 alert_fail_count 이상인 피드�
 
 | 테이블 | 읽기 | 쓰기 | 모듈 |
 | --- | --- | --- | --- |
-| source | source_id, name, is_active | - | store.fetch_due_feeds |
-| feed | feed_id, source_id, feed_url, etag, last_modified, fail_count, is_active, last_success_at, fetch_interval (+ feed_extra_columns) | last_success_at, last_http_status, etag, last_modified, fail_count | store |
+| source | source_id, name, is_active (LEFT JOIN) | - | store.fetch_due_feeds |
+| feed | feed_id, source_id, feed_url, etag, last_modified, fail_count, is_active, last_success_at, fetch_interval (+ feed_extra_columns) | last_fetched_at(매 시도), last_success_at, last_http_status, etag, last_modified, fail_count | store |
 | article | url_hash (dry-run 중복 확인) | source_id, feed_id, url, url_hash, title, rss_desc, published_at, status (`ON CONFLICT (url_hash) DO NOTHING`) | store |
 | batch_run | - | job_name, feed_id, status, ended_at, item_count, error_msg, tokens_in, tokens_out | batchlog |
 
-- 수집 대상: `is_active`(feed·source 모두) 이고 `last_success_at is null or last_success_at + fetch_interval - due_grace <= now()`.
-  klb의 league_window 주기(TECH_SPEC 4-2)는 아직 없다 → klb 1단계에서 조회 방식을 주입할 수 있게 확장한다.
-- `feed.last_fetched_at`(계약 컬럼)은 **읽지도 쓰지도 않는다.** 야구한줄 스키마에 없기 때문이다 (아래 3장).
+- 수집 대상: feed `is_active`, 매체가 있으면 source도 `is_active` (source_id NULL 피드 포함, LEFT JOIN).
+  기본 판정은 `last_success_at is null or last_success_at + fetch_interval - due_grace <= now()` (야구한줄).
+  서비스가 `due_feed_ids`를 넘기면 그 id 중 활성 피드만 고른다 (klb: TECH_SPEC 4-2).
+- `feed.last_fetched_at`: 성공·실패 모두 시도 시각을 쓴다 (12/5부터). newscore 기본 판정에는 쓰지 않는다.
+- pubDate 시간대 약어: newscore가 아는 비표준 약어는 KST(+9), CET(+1), CEST(+2). 미국 약어·GMT·UTC는 파이썬 표준 해석. 그 밖의 약어는 시간대 없음 → `default_tz`.
 - batch_run.status 값: `running` → `success` / `not_modified`(304) / `failed`.
 
 ## 3. 계약(TECH_SPEC 3-3)과 야구한줄 스키마의 차이
@@ -73,17 +76,17 @@ klb 1단계 전 결정(2026-12-04) — 구현은 klb 1단계에서 한다:
 
 | 차이 | 결정 |
 | --- | --- |
-| feed.last_fetched_at | 야구한줄에 NULL 허용 컬럼 추가 (`db/yagu/migrations/007`). newscore가 두 서비스 모두 매 시도 시각을 기록. 야구한줄 수집 대상 판정(last_success_at)은 그대로 |
+| feed.last_fetched_at | 야구한줄에 NULL 허용 컬럼 추가 (`db/yagu/migrations/007`, 적용됨). newscore가 두 서비스 모두 매 시도 시각을 기록 (**12/5 구현**). 야구한줄 수집 대상 판정(last_success_at)은 그대로 |
 | batch_run.status | klb 스키마를 varchar(20) + `not_modified`로 고침 (`docs/klb/schema.sql` 반영). 야구한줄 변경 없음 |
-| feed.source_id NULL | newscore 수집 대상 조회를 source와 LEFT JOIN으로 바꿈 (야구한줄은 NOT NULL이라 결과 같음, compare_collect로 확인) |
-| 수집 대상 판정 | 조회를 서비스가 넘길 수 있게 확장. 야구한줄은 지금 조회, klb는 TECH_SPEC 4-2(league_window) |
+| feed.source_id NULL | newscore 수집 대상 조회를 source와 LEFT JOIN으로 바꿈 (**12/5 구현**. 야구한줄은 NOT NULL이라 결과 같음, compare_collect로 확인) |
+| 수집 대상 판정 | `CollectOptions.due_feed_ids`로 서비스가 넘김 (**12/5 구현**). 야구한줄은 넘기지 않음(기본 판정), klb는 TECH_SPEC 4-2(league_window) |
 
 | 테이블.컬럼 | 야구한줄 (`db/yagu/migrations`) | 계약 / klb (`docs/klb/schema.sql`) | newscore 영향 |
 | --- | --- | --- | --- |
-| feed.last_fetched_at | **없음** (007로 추가 예정) | 계약 컬럼, klb 수집 대상 판정에 사용 | 지금은 쓰지 않음 → klb 1단계에서 기록 |
+| feed.last_fetched_at | 있음 (007, 적용됨) | 계약 컬럼, klb 수집 대상 판정에 사용 | 매 시도 기록 (12/5) |
 | feed.feed_type | CHECK rss·google_news·notice_page | `keyword` 추가 | newscore는 읽지 않음 |
 | feed.fetch_interval | 기본 15분 | 기본 30분 | 값만 다름, 영향 없음 |
-| feed.source_id | NOT NULL | NULL 허용 (Google 뉴스 피드) | 수집 대상 조회가 source와 내부 조인 → klb의 NULL 피드는 빠짐 → LEFT JOIN으로 바꿀 예정 |
+| feed.source_id | NOT NULL | NULL 허용 (기사별로 매체를 정하는 피드) | LEFT JOIN으로 바꿈 (12/5). article.source_id에는 feed의 값(NULL 포함)을 넣는다 |
 | feed.needs_filter | 있음 (야구한줄 전용) | 없음 | `feed_extra_columns`로만 읽음 |
 | source.name | varchar(50) | varchar(80) | 영향 없음 |
 | article.source_id | NOT NULL | NULL 허용 | 지금은 항상 feed의 source_id를 넣음 |

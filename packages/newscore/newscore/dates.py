@@ -7,6 +7,9 @@
 
 시간대 처리
 - 'KST'는 표준 약어가 아니라서 파이썬이 모른다 → +0900으로 바꿔서 해석한다.
+  유럽 약어 'CET'(+0100)·'CEST'(+0200)도 같다 (klb Sport Bild, 2026-12-05 확인).
+  미국 약어 EST/EDT/CST/CDT/MST/MDT/PST/PDT, GMT/UT/UTC는 파이썬이 원래 안다 (ESPN 'EST' 확인).
+  뜻이 여럿인 약어(IST, BST 등)는 넣지 않는다 — 모르는 약어는 시간대 없음으로 보고 default_tz를 쓴다.
 - 시간대가 없는 값('-0000' 포함)은 default_tz로 본다. 서비스마다 다르므로 기본값을 두지 않고
   호출하는 쪽이 반드시 넘긴다 (야구한줄은 KST).
 - 결과는 UTC로 바꿔서 돌려준다. PostgreSQL timestamptz는 내부적으로 UTC로 저장하므로
@@ -28,7 +31,7 @@ from email.utils import parsedate_to_datetime
 KST = timezone(timedelta(hours=9), "KST")
 
 # 표준이 아니어서 숫자 오프셋으로 바꿔 줄 시간대 약어
-_TZ_ABBREVIATIONS = {"KST": "+0900"}
+_TZ_ABBREVIATIONS = {"KST": "+0900", "CEST": "+0200", "CET": "+0100"}
 _TZ_ABBR_RE = re.compile(r"\b(" + "|".join(_TZ_ABBREVIATIONS) + r")\b")
 
 _EXTRA_FORMATS = (

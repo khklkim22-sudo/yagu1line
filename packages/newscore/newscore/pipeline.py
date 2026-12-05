@@ -30,6 +30,8 @@ from newscore.urlnorm import clean_url, url_hash
 
 Decision = Literal["keep", "candidate", "exclude"]
 Classify = Callable[[Item], Decision]
+# 서비스가 '지금 수집할 피드 id'를 고르는 함수 (conn, schema) → id 목록. klb: league_window 주기 (TECH_SPEC 4-2)
+DueFeedIds = Callable[[object, str], list[int]]
 _STATUS_BY_DECISION = {"keep": "new", "candidate": "candidate"}
 
 
@@ -49,6 +51,7 @@ class CollectOptions:
     feed_extra_columns: tuple[str, ...] = ()   # 함께 읽을 서비스 전용 feed 컬럼
     dry_run: bool = False                      # DB는 SELECT만
     feed_id: int | None = None                 # 이 피드만 (수집 간격 무시)
+    due_feed_ids: DueFeedIds | None = None     # 없으면 newscore 기본 판정 (last_success_at + fetch_interval)
     dry_run_list_limit: int = 20               # dry-run에서 제목을 보여 줄 최대 건수
     notifier: Notifier = field(default_factory=ConsoleNotifier)
 
@@ -207,8 +210,11 @@ def run_collect(conn, schema: str, classify: Classify, *, options: CollectOption
     mode = "DRY-RUN (DB에 쓰지 않음)" if opt.dry_run else "수집"
     result = CollectResult()
 
+    due_ids = None
+    if opt.feed_id is None and opt.due_feed_ids is not None:
+        due_ids = opt.due_feed_ids(conn, schema)
     feeds = store.fetch_due_feeds(conn, schema, due_grace=opt.due_grace, feed_id=opt.feed_id,
-                                  extra_columns=opt.feed_extra_columns)
+                                  due_feed_ids=due_ids, extra_columns=opt.feed_extra_columns)
     conn.rollback()
     result.feed_count = len(feeds)
     print(f"{mode} 시작 · 대상 피드 {len(feeds)}개")

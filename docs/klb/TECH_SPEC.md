@@ -111,8 +111,10 @@ def classify(item: Item) -> Literal["keep", "candidate", "exclude"]: ...
 
 - kicker는 `newsfeed.kicker.de`를 쓴다. 예전 주소 `rss.kicker.de`는 갱신이 멈췄다.
 - ESPN의 pubDate는 `EST` 같은 시간대 약어로 온다. 파서는 약어(EST/EDT/PST/PDT/GMT)를 시차로 바꿔 UTC로 저장한다.
-- Sport Bild는 `CET`(겨울)·`CEST`(여름)로 온다. 지금 파서(newscore.dates)는 이 약어를 몰라 UTC로 보고 1시간 어긋난다
-  → 3회차에 klb가 유럽 약어(CET +1, CEST +2)를 넘기도록 고친 뒤 활성화한다.
+- Sport Bild는 `CET`(겨울)·`CEST`(여름)로 온다. 2회차 때 파서가 이 약어를 몰라 1시간 어긋났다
+  → 3회차(12/5)에 newscore.dates의 약어 목록에 CET(+1)·CEST(+2)를 넣어 해결 (사실 정보라 서비스 주입 대신 공통 목록. 뜻이 여럿인 IST·BST 등은 넣지 않음).
+- Bundesliga.com의 '미래 시각' 항목은 시간대 오류가 아니다. 기사 페이지의 datePublished도 같은 시각 → 발행 시각을 앞당겨 적는 예약 발행.
+  12장 규칙(미래 시각이면 collected_at으로 대체)을 klb 수집(4회차)에서 적용한다.
 
 **[결정] Google 뉴스 RSS 사용 중지 (2026-12-05)**
 - 2회차 점검에서 `news.google.com/robots.txt`가 `User-agent: *`에 `Disallow: /`이고 `/rss/`를 허용하지 않음을 확인했다.
@@ -127,11 +129,11 @@ def classify(item: Item) -> Literal["keep", "candidate", "exclude"]: ...
 | 피드 | 항목 수 (범위) | 확인 내용 | 처리 |
 | --- | --- | --- | --- |
 | ESPN MLB (활성) | 16건 (약 3일) | `EST` 정상 해석, description 평균 117자, ETag 없음 | 유지 |
-| Bundesliga.com (활성) | 22건 (약 2일) | `/rss/en/rss-news.rss`로 리다이렉트, ETag·304 지원, 미래 시각 2건, 본문 필드 있음(읽지 않음) | feed_url을 새 주소로 변경, 미래 시각 원인은 3회차 확인 |
+| Bundesliga.com (활성) | 22건 (약 2일) | `/rss/en/rss-news.rss`로 리다이렉트, ETag·304 지원, 미래 시각 1~2건(예약 발행, 위 참고), 본문 필드 있음(읽지 않음) | feed_url을 새 주소로 변경 |
 | MLB.com 전체·구단 4개 | 8~25건 | description 없음, 몇 년 된 상시 기사가 섞임, 구단 피드끼리 같은 기사 중복(url_hash로 걸러짐), 비시즌이라 건수 적음 | 활성화 |
 | kicker 분데스리가·바이에른 | 19~20건 | robots.txt 없음, description 평균 190자, 본문 필드 있음(읽지 않음) | 활성화 |
 | Marca 라리가 | 49건 (약 3일) | description에 HTML·이미지, 본문 필드 있음 → HTML 제거·200자 자르기로 처리됨 | 활성화 |
-| Sport Bild 분데스리가 | 50건 (약 4.5일) | `CET` 미해석 (위 참고), ETag 있으나 304 미지원 | 3회차 시간대 처리 후 활성화 |
+| Sport Bild 분데스리가 | 50건 (약 4.5일) | `CET` → 3회차에 해결 (위 참고), ETag 있으나 304 미지원 | 활성화 |
 | Google 뉴스 키워드 7개·선수별 13개 | 키워드 3~54건/일, 선수별 0~27건/일 | robots.txt 금지 (위 결정) | 사용 안 함 |
 
 - 활성화·주소 변경 UPDATE는 수집 배치가 준비되는 6회차 직전에 한 번에 적용한다.
@@ -475,7 +477,7 @@ GitHub Actions 스케줄은 정시보다 늦게 실행될 수 있다. `batch_run
 - [x] 키워드 피드별 하루 항목 수, 피드당 최대 항목 수 → 12/5 측정 (3~54건/일), Google 뉴스 미사용으로 주기 조정 불필요
 - [ ] ~~키워드 피드의 한국 선수 적중률과 누락률~~ → Google 뉴스 미사용으로 대체 소스 조사로 바뀜: 다국어 키워드 검색이 되는 무료 소스(GDELT 등)의 robots.txt·약관·적중률
 - [ ] 후보 발견 정규식의 정밀도 (후보 중 실제 한국 선수 비율)
-- [x] 각 피드의 pubDate 시간대와 형식 — 12/5: ESPN 'EST' 정상, Sport Bild 'CET' 미해석 → 3회차 수정 (4-1)
+- [x] 각 피드의 pubDate 시간대와 형식 — 12/5: ESPN 'EST' 정상, Sport Bild 'CET' 3회차에 해결, Bundesliga.com 미래 시각은 예약 발행 (4-1)
 - [ ] 간접 확인·미확인 피드를 확인 후 활성화 — 12/5 seed 피드 11개 응답 확인 완료(4-1 점검 결과), 활성화는 6회차 직전. seed에 없는 후보(MLB Trade Rumors, AS, Mundo Deportivo, HLN, LA Times 등)는 남음
 - [ ] kicker 마인츠·아우크스부르크·샬케 구단별 피드, Marca 아틀레티코 구단별 피드 주소 확인 후 추가
 - [x] description에 본문·이미지가 들어 있는지 — 12/5: Marca만 HTML·이미지 포함(정리 후 200자 저장), 본문 필드는 Bundesliga·kicker·Marca에 있으나 읽지 않음. 200자 재결정은 1주 측정 후

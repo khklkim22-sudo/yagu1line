@@ -52,3 +52,22 @@ def test_자정_넘어가는_날짜_변환():
 @pytest.mark.parametrize("raw", [None, "", "   ", "어제 오후", "2026-13-45", "not a date"])
 def test_해석할_수_없으면_None(raw):
     assert parse_pub_date(raw) is None
+
+
+
+@pytest.mark.parametrize("raw, expected", [
+    # 유럽 겨울 +1 → UTC 전날 23시 (Sport Bild 형식)
+    ("Sat, 05 Dec 2026 00:26:43 CET", datetime(2026, 12, 4, 23, 26, 43, tzinfo=timezone.utc)),
+    # 유럽 여름 +2
+    ("Sat, 04 Jul 2026 00:26:43 CEST", datetime(2026, 7, 3, 22, 26, 43, tzinfo=timezone.utc)),
+    # 미국 동부 -5 (ESPN 형식, 파이썬이 원래 아는 약어)
+    ("Fri, 4 Dec 2026 13:51:24 EST", datetime(2026, 12, 4, 18, 51, 24, tzinfo=timezone.utc)),
+])
+def test_시간대_약어를_시차로_바꾼다(raw, expected):
+    assert _parse_pub_date(raw, default_tz=timezone.utc) == expected
+
+
+def test_모르는_약어는_시간대_없음으로_보고_기본_시간대를_쓴다():
+    # 'CETX'처럼 목록에 없는 약어는 바꾸지 않는다 → default_tz(UTC) 기준
+    dt = _parse_pub_date("Sat, 05 Dec 2026 00:26:43 CETX", default_tz=timezone.utc)
+    assert dt == datetime(2026, 12, 5, 0, 26, 43, tzinfo=timezone.utc)

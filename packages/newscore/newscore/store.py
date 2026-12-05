@@ -30,7 +30,7 @@ def table(schema: str, name: str) -> sql.Identifier:
 @dataclass
 class FeedRow:
     feed_id: int
-    source_id: int
+    source_id: int | None                       # klb는 NULL 가능 (매체를 기사별로 정하는 피드)
     source_name: str
     feed_url: str
     etag: str | None
@@ -56,30 +56,37 @@ def fetch_due_feeds(
     *,
     due_grace: str,
     feed_id: int | None = None,
+    due_feed_ids: list[int] | None = None,
     extra_columns: tuple[str, ...] = (),
 ) -> list[FeedRow]:
     """수집할 피드 목록.
 
     - 기본: 활성 피드 중 last_success_at + fetch_interval - due_grace가 지난 것
       (GitHub Actions 크론이 늦게 도는 일이 잦아 due_grace만큼 여유를 둔다)
-    - feed_id 지정: 간격과 관계없이 그 피드만 (활성 피드여야 함)
+    - due_feed_ids 지정: 서비스가 고른 피드 id 중 활성인 것 (수집 간격 판정은 서비스가 이미 함)
+      klb는 league_window 주기(TECH_SPEC 4-2)로 고른 목록을 넘긴다.
+    - feed_id 지정: 간격과 관계없이 그 피드만 (활성 피드여야 함). due_feed_ids보다 우선
     - extra_columns: 함께 읽을 서비스 전용 feed 컬럼 → FeedRow.attrs
+    - source는 LEFT JOIN: source_id가 NULL인 피드(klb)도 포함한다. 매체가 있으면 매체도 활성이어야 한다.
     """
     extra = sql.SQL("").join(
         sql.SQL(", f.{}").format(sql.Identifier(c)) for c in extra_columns
     )
     query = sql.SQL("""
-        select f.feed_id, f.source_id, s.name as source_name, f.feed_url,
+        select f.feed_id, f.source_id, coalesce(s.name, '(매체 미지정)') as source_name, f.feed_url,
                f.etag, f.last_modified, f.fail_count{extra}
           from {feed} f
-          join {source} s on s.source_id = f.source_id
+          left join {source} s on s.source_id = f.source_id
          where f.is_active
-           and s.is_active
+           and (f.source_id is null or s.is_active)
     """).format(extra=extra, feed=table(schema, "feed"), source=table(schema, "source"))
     params: dict = {}
     if feed_id is not None:
         query += sql.SQL(" and f.feed_id = %(feed_id)s")
         params["feed_id"] = feed_id
+    elif due_feed_ids is not None:
+        query += sql.SQL(" and f.feed_id = any(%(ids)s::int[])")
+        params["ids"] = list(due_feed_ids)
     else:
         query += sql.SQL("""
            and (f.last_success_at is null
@@ -149,12 +156,13 @@ def insert_articles(conn: psycopg.Connection, schema: str, feed: FeedRow, articl
 
 def mark_feed_success(conn, schema: str, feed_id: int, http_status: int,
                       etag: str | None, last_modified: str | None) -> None:
-    """200·304: 성공 시각·상태·조건부 요청 값 저장, 연속 실패 횟수 초기화."""
+    """200·304: 시도·성공 시각, 상태, 조건부 요청 값 저장, 연속 실패 횟수 초기화."""
     with conn.cursor() as cur:
         cur.execute(
             sql.SQL("""
             update {feed}
-               set last_success_at  = now(),
+               set last_fetched_at  = now(),
+                   last_success_at  = now(),
                    last_http_status = %s,
                    etag             = %s,
                    last_modified    = %s,
@@ -166,13 +174,14 @@ def mark_feed_success(conn, schema: str, feed_id: int, http_status: int,
 
 
 def mark_feed_failure(conn, schema: str, feed_id: int, http_status: int | None) -> int:
-    """실패: 연속 실패 횟수 +1. 응답이 없던 오류(타임아웃 등)는 상태를 NULL로 둔다.
+    """실패: 시도 시각 기록, 연속 실패 횟수 +1. 응답이 없던 오류(타임아웃 등)는 상태를 NULL로 둔다.
     갱신된 fail_count를 돌려준다."""
     with conn.cursor() as cur:
         cur.execute(
             sql.SQL("""
             update {feed}
-               set fail_count       = fail_count + 1,
+               set last_fetched_at  = now(),
+                   fail_count       = fail_count + 1,
                    last_http_status = %s
              where feed_id = %s
             returning fail_count
