@@ -128,15 +128,18 @@ def classify(item: Item) -> Literal["keep", "candidate", "exclude"]: ...
 
 | 피드 | 항목 수 (범위) | 확인 내용 | 처리 |
 | --- | --- | --- | --- |
-| ESPN MLB (활성) | 16건 (약 3일) | `EST` 정상 해석, description 평균 117자, ETag 없음 | 유지 |
+| ESPN MLB | 16건 (약 3일) | `EST` 정상 해석, description 평균 117자, ETag 없음. **GitHub Actions에서는 HTTP 202**(봇 차단 추정, 로컬은 200) | 12/5 비활성 (006) |
 | Bundesliga.com (활성) | 22건 (약 2일) | `/rss/en/rss-news.rss`로 리다이렉트, ETag·304 지원, 미래 시각 1~2건(예약 발행, 위 참고), 본문 필드 있음(읽지 않음) | feed_url을 새 주소로 변경 |
 | MLB.com 전체·구단 4개 | 8~25건 | description 없음, 몇 년 된 상시 기사가 섞임, 구단 피드끼리 같은 기사 중복(url_hash로 걸러짐), 비시즌이라 건수 적음 | 활성화 |
 | kicker 분데스리가·바이에른 | 19~20건 | robots.txt 없음, description 평균 190자, 본문 필드 있음(읽지 않음) | 활성화 |
-| Marca 라리가 | 49건 (약 3일) | description에 HTML·이미지, 본문 필드 있음 → HTML 제거·200자 자르기로 처리됨 | 활성화 |
+| Marca 라리가 | 49건 | description에 HTML·이미지, 본문 필드 있음 → HTML 제거·200자 자르기로 처리됨. **최신 기사가 11/7 — 피드 갱신 멈춤** (2회차 때 최신 날짜를 안 봐서 놓침) | 12/5 비활성·broken (006). 새 주소는 5회차에 |
 | Sport Bild 분데스리가 | 50건 (약 4.5일) | `CET` → 3회차에 해결 (위 참고), ETag 있으나 304 미지원 | 활성화 |
 | Google 뉴스 키워드 7개·선수별 13개 | 키워드 3~54건/일, 선수별 0~27건/일 | robots.txt 금지 (위 결정) | 사용 안 함 |
 
-- 활성화·주소 변경은 `db/klb/migrations/004_activate_feeds.sql` (6회차, 2026-12-05 작성). 적용 후 활성 rss 11개.
+- 활성화·주소 변경은 `db/klb/migrations/004_activate_feeds.sql` (6회차, 2026-12-05 적용, 활성 rss 11개).
+- **수집 시작: 2026-12-05 14:54 KST** (첫 자동 회차, 11개 중 10개 성공·217건). 7일 집계(14장)는 이 시각부터.
+- 첫 회차 결과로 ESPN·Marca를 비활성 (`006_deactivate_feeds.sql`) → 활성 9개.
+- 교훈: 피드 점검은 **서버(GitHub Actions)에서의 응답**과 **최신 기사 날짜**까지 본다.
 
 ### 4-2. 수집 주기 [결정]
 
