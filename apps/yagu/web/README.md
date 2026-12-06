@@ -18,5 +18,6 @@ npm run lint
 ## 구조
 - `lib/db.ts` DB 연결 (읽기 전용, 최상위 .env를 읽음), `lib/stories.ts` 조회 SQL (화면 규칙), `lib/format.ts` KST 시각·링크 검사
 - `app/page.tsx` 홈, `app/team/[code]/page.tsx` 팀 피드, `app/story/[id]/page.tsx` 사건 상세
+- `app/error.tsx` 오류 화면, `components/MoreLink.tsx` 더 보기(`?page=N`)
 - `lib/myTeam.ts` 응원팀(브라우저 localStorage `yagu.myTeam`)
 - `components/` 카드·구단 바로가기·응원팀 버튼·링크, `app/globals.css` 스타일 (모바일 우선, 폭 640px)

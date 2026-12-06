@@ -258,6 +258,32 @@ a {
   color: var(--muted);
 }
 
+.more-link {
+  display: block;
+  margin-top: 12px;
+  padding: 12px;
+  text-align: center;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.page-no {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.error-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
 .loading,
 .empty {
   padding: 32px 0;

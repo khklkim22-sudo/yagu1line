@@ -8,6 +8,7 @@
 //   - 홈에서는 사진 사건(모든 기사 제목이 [포토]·[사진]·[화보]로 시작)을 각 구역 맨 아래로 내린다 (12/6 결정 (가)).
 //     팀 피드·상세는 그대로. 머리말 목록은 배치의 apps/yagu/batch/config/summary_rules.yaml photo_prefixes와 같게 유지한다
 import "server-only";
+import { cache } from "react";
 import type postgres from "postgres";
 import { getSql } from "./db";
 
@@ -41,6 +42,26 @@ export type StoryArticle = {
 export type StoryDetail = StoryCard & { firstAt: Date; articles: StoryArticle[] };
 
 export type Team = { teamId: number; code: string; nameKo: string; shortName: string };
+
+/** 쪽 나누기 결과: 이번 쪽 카드 + 다음 쪽이 있는지 (웹 3회차 결정 A) */
+export type StoryPage = { stories: StoryCard[]; hasMore: boolean };
+
+export const EARLIER_PAGE_SIZE = 30; // 홈 '지난 소식' 한 쪽
+export const TEAM_PAGE_SIZE = 50; // 팀 피드 한 쪽
+const MAX_PAGE = 1000; // 터무니없는 쪽 번호로 큰 offset 조회를 막는다
+
+/** 주소의 ?page= 값 → 1 이상 정수. 잘못된 값(abc, 0, -1, 너무 큼)은 1 */
+export function parsePage(raw: string | string[] | undefined): number {
+  const v = Array.isArray(raw) ? raw[0] : raw;
+  if (!v || !/^\d{1,4}$/.test(v)) return 1;
+  const n = Number(v);
+  return n >= 1 && n <= MAX_PAGE ? n : 1;
+}
+
+// 한 개 더 읽어서 다음 쪽이 있는지 안다
+function toPage(rows: CardRow[], size: number): StoryPage {
+  return { stories: rows.slice(0, size).map(toCard), hasMore: rows.length > size };
+}
 
 type CardRow = {
   story_id: string; // bigint는 문자열로 온다
@@ -94,33 +115,35 @@ export async function getTopStories(limit = 20): Promise<StoryCard[]> {
   return rows.map(toCard);
 }
 
-/** 홈 아래쪽: 그 이전 소식, 최근 순 (결정 C). 사진 사건은 맨 아래 */
-export async function getEarlierStories(limit = 30): Promise<StoryCard[]> {
+/** 홈 아래쪽: 그 이전 소식, 최근 순 (결정 C). 사진 사건은 맨 아래. page는 1부터 */
+export async function getEarlierStories(page = 1): Promise<StoryPage> {
   const sql = getSql();
   const rows = await cardQuery(
     sql`and s.last_at < now() - interval '24 hours'`,
-    sql`order by photo_only, s.last_at desc limit ${limit}`,
+    sql`order by photo_only, s.last_at desc, s.story_id desc
+        limit ${EARLIER_PAGE_SIZE + 1} offset ${(page - 1) * EARLIER_PAGE_SIZE}`,
   );
-  return rows.map(toCard);
+  return toPage(rows, EARLIER_PAGE_SIZE);
 }
 
 /** KBO 10개 구단 (team 99 제외) */
-export async function getTeams(): Promise<Team[]> {
+export const getTeams = cache(async function getTeams(): Promise<Team[]> {
   const sql = getSql();
   const rows = await sql<{ team_id: number; code: string; name_ko: string; short_name: string }[]>`
     select team_id, code, name_ko, short_name from team where team_id <> ${OVERSEAS_TEAM_ID} order by team_id
   `;
   return rows.map((r) => ({ teamId: r.team_id, code: r.code.toLowerCase(), nameKo: r.name_ko, shortName: r.short_name }));
-}
+});
 
-/** 팀 피드: 그 구단 태그가 붙은 사건, 최근 순 */
-export async function getTeamStories(teamId: number, limit = 50): Promise<StoryCard[]> {
+/** 팀 피드: 그 구단 태그가 붙은 사건, 최근 순. page는 1부터 */
+export async function getTeamStories(teamId: number, page = 1): Promise<StoryPage> {
   const sql = getSql();
   const rows = await cardQuery(
     sql`and exists (select 1 from story_team m where m.story_id = s.story_id and m.team_id = ${teamId})`,
-    sql`order by s.last_at desc limit ${limit}`,
+    sql`order by s.last_at desc, s.story_id desc
+        limit ${TEAM_PAGE_SIZE + 1} offset ${(page - 1) * TEAM_PAGE_SIZE}`,
   );
-  return rows.map(toCard);
+  return toPage(rows, TEAM_PAGE_SIZE);
 }
 
 export type StoryLookup =
@@ -129,7 +152,7 @@ export type StoryLookup =
   | { kind: "missing" };
 
 /** 사건 상세: 요약 + 소속 기사(발행 순). 보이지 않는 사건은 missing */
-export async function getStory(storyId: number): Promise<StoryLookup> {
+export const getStory = cache(async function getStory(storyId: number): Promise<StoryLookup> {
   const sql = getSql();
   const [merged] = await sql<{ merged_into: string | null }[]>`
     select merged_into from story where story_id = ${storyId} and status = 'merged'
@@ -159,4 +182,4 @@ export async function getStory(storyId: number): Promise<StoryLookup> {
       })),
     },
   };
-}
+});

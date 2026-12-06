@@ -82,6 +82,13 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
 - 3단계 웹 2회차 응원팀 저장 (12/6 승인): (A) 브라우저 localStorage 키 `yagu.myTeam`에 구단 코드만 (서버·DB 저장 없음),
   (B) 홈은 구단 바로가기 맨 앞에 ★내 팀 + "★ ○○ 소식 보기 →" 링크 (DB 조회 추가 없음). 팀 피드 제목 옆 저장/해제 버튼.
   `web/lib/myTeam.ts`(useSyncExternalStore, 다른 탭 동기화), `components/MyTeamButton·MyTeamLink`, TeamNav는 브라우저 컴포넌트로 전환.
+- 3단계 웹 3회차 (12/6 승인): 오류 화면 `app/error.tsx`(오류 내용은 화면에 안 냄), 더 보기(결정 A: `?page=N`, 지난 소식 30·팀 50씩,
+  잘못된 값은 1쪽, 홈 2쪽부터는 지난 소식만), 페이지별 제목·설명(generateMetadata, getTeams·getStory는 React cache로 요청당 1회).
+  - Lighthouse 모바일 (결정 B: `npx lighthouse` 1회, 의존성 추가 없음, 빌드 결과 `next start`, 12/6):
+    홈 성능 88 / 팀 피드 91 / 사건 494 98, 접근성·권장사항 모두 100, SEO 홈 100·팀·상세 90 → **완료 기준(성능 80 이상) 충족**.
+    SEO 90은 Next.js 스트리밍 메타데이터(설명이 `<body>` 쪽에 붙음) 때문. Googlebot은 읽고, JS를 못 읽는 로봇에게는 `<head>`로 준다 (Next 문서).
+    공개 전 SEO 작업 때 not-found 200과 함께 다시 본다 (`htmlLimitedBots`로 끌 수 있지만 첫 화면이 늦어짐).
+  - 오류 화면 시험: 존재하지 않는 DB 주소로 `next start`(3200) → headless Chrome에서 "소식을 불러오지 못했습니다" 확인, 화면에 접속 정보 없음.
 - **제외**: 관리자 화면·게시 흐름·응원팀 저장(2회차 후보)·배포·광고·GA.
 - 개발 일정(TECH_SPEC 로드맵 기간)은 유지한다. 저작권 확인은 병행하며 베타 공개 전 조건으로만 둔다.
 
