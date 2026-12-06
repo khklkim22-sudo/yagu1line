@@ -413,7 +413,7 @@ transfer·injury 카드는 같은 선수의 열린 issue(`is_closed = false`, �
 | --- | --- | --- |
 | `klb_batch` | klb 스키마 읽기·쓰기 | GitHub Actions 배치 |
 | `klb_web` | 공개용 SELECT (published 카드, 선수, 이슈) | Next.js 공개 페이지 |
-| 관리자 서버 액션 | klb 스키마 읽기·쓰기 | `/admin` 서버 코드 |
+| `klb_admin` | klb 스키마 읽기 + 검수에 필요한 쓰기 (DELETE 없음, 역할 전용 RLS 정책) | `/admin` 서버 액션 (2026-12-06: 서비스 키 대신 역할로 변경, 야구한줄 `yagu_admin`과 같은 방식 — `docs/yagu/ADMIN_DESIGN.md` D2) |
 
 야구한줄 역할과 분리해, 한쪽 실수가 다른 쪽 데이터를 건드리지 않게 한다.
 
@@ -517,8 +517,10 @@ GitHub Actions 스케줄은 정시보다 늦게 실행될 수 있다. `batch_run
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | 웹 | 관리자 로그인 |
 | `KLB_WEB_DATABASE_URL` | 웹 | `klb_web` 역할 접속 문자열 |
 | `YAGU_WEB_DATABASE_URL` | 야구한줄 웹 | `yagu_web` 역할(읽기 전용, rss_desc 권한 없음) 접속 문자열 (db/yagu/migrations/012, 2026-12-06) |
-| `SUPABASE_SERVICE_ROLE_KEY` | 웹 서버 | 관리자 서버 액션 전용, 브라우저 노출 금지 |
-| `ADMIN_EMAILS` | 웹 | 관리자 허용 이메일 (쉼표 구분) |
+| ~~`SUPABASE_SERVICE_ROLE_KEY`~~ | — | 사용 안 함 (2026-12-06: 관리자 쓰기는 `klb_admin`·`yagu_admin` 역할로) |
+| `KLB_ADMIN_DATABASE_URL` | 웹 서버 | `klb_admin` 역할 접속 문자열, 관리자 서버 액션 전용, 브라우저 노출 금지 |
+| `YAGU_ADMIN_DATABASE_URL` | 야구한줄 웹 서버 | `yagu_admin` 역할 접속 문자열, 관리자 서버 액션 전용, 브라우저 노출 금지 (2026-12-06) |
+| `ADMIN_EMAILS` | 웹 | 관리자 허용 이메일 (쉼표 구분). 두 서비스 공통 |
 | `NEXT_PUBLIC_GA_ID`, `NEXT_PUBLIC_ADSENSE_CLIENT` | 웹 | 분석·광고 |
 
 ## 14. 단계별 완료 기준
