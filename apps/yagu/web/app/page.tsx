@@ -1,6 +1,7 @@
 // 홈 `/`: 최근 24시간 사건(기사 많은 순) + 지난 소식(최근 순 30개)
 import { Suspense } from "react";
 import { connection } from "next/server";
+import { MyTeamLink } from "@/components/MyTeamLink";
 import { StoryList } from "@/components/StoryCard";
 import { TeamNav } from "@/components/TeamNav";
 import { getEarlierStories, getTeams, getTopStories } from "@/lib/stories";
@@ -19,6 +20,7 @@ async function HomeContent() {
   return (
     <>
       <TeamNav teams={teams} />
+      <MyTeamLink teams={teams} />
       <section>
         <h2 className="section-title">최근 24시간 주요 사건</h2>
         <StoryList stories={top} empty="최근 24시간에 들어온 사건이 없습니다." />

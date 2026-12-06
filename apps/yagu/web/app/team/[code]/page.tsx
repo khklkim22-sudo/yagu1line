@@ -2,6 +2,7 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
+import { MyTeamButton } from "@/components/MyTeamButton";
 import { StoryList } from "@/components/StoryCard";
 import { TeamNav } from "@/components/TeamNav";
 import { getTeams, getTeamStories } from "@/lib/stories";
@@ -24,7 +25,10 @@ async function TeamContent({ params }: { params: PageProps<"/team/[code]">["para
   return (
     <>
       <TeamNav teams={teams} current={team.code} />
-      <h1 className="page-title">{team.nameKo}</h1>
+      <div className="page-head">
+        <h1 className="page-title">{team.nameKo}</h1>
+        <MyTeamButton code={team.code} />
+      </div>
       <StoryList stories={stories} empty="이 구단의 사건이 아직 없습니다." />
     </>
   );
