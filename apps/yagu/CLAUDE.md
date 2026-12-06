@@ -100,6 +100,14 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
   yagu_admin 접속 시험: 읽기 정상, 삭제·rss_desc 읽기·제목 수정·batch_run 쓰기·audit_log 삭제는 권한 없음, 허용 쓰기(되돌림) 정상.
   매직 링크 로그인 확인(사용자, 12/6). 주의: `.env`를 고치면 dev 서버를 다시 켠다 (설정 없으면 로그인 화면에 안내).
   `NEXT_PUBLIC_SUPABASE_URL`은 `https://<ref>.supabase.co`까지만 (`/rest/v1` 붙이면 안 됨).
+- 관리자 2회차 (12/6 승인): 검수 목록 `/admin/stories`(상태·구단·요약 없음 필터, 50개씩, 기사 제목 펼치기, 체크 → 일괄 게시·숨김).
+  게시 = draft·hidden → published(처음만 published_at), 숨김 = draft·published → hidden, 모두 reviewed_at = now(), 한 트랜잭션·for update,
+  merged 등은 건너뜀, 사건마다 audit_log. 코드 `web/lib/admin/stories.ts`, `app/admin/stories/`.
+  배치 충돌 방지(D5): `load_window_stories`가 locked(= status <> 'draft' 또는 reviewed_at 있음)를 읽어 Merger 후보·기준에서 뺌
+  (게시 사건을 후보로 Claude에 묻던 헛된 판정도 없어짐), `save_merge`는 저장 직전 reviewed_at 재확인, 요약 대상·저장은 `summary_by = 'auto'`만.
+  014(yagu_web story 정책 → published·merged만)는 사용자가 사건을 게시해 본 뒤 적용, 그때 `lib/stories.ts`도 published만으로 바꾼다.
+- 묶기 판정 범위 밖 답 (12/6, 사용자 결정 (가)): 후보 1개인데 Claude가 2라고 답한 article 51328이 13:07부터 15분마다 보류·failed 반복.
+  → 범위 밖 번호는 `OutOfRangeAnswer` → 새 사건(action `ai_bad`, 출력에 표시, 실행은 success). 정수가 아닌 답 등 다른 오류는 그대로 보류.
 - **제외**: 배포·광고·GA (공개 전 5단계).
 - 개발 일정(TECH_SPEC 로드맵 기간)은 유지한다. 저작권 확인은 병행하며 베타 공개 전 조건으로만 둔다.
 

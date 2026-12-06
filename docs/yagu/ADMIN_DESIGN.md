@@ -103,6 +103,13 @@ Supabase 대시보드 설정 (사용자, 한 번):
 3. Authentication → URL Configuration: Site URL `http://localhost:3000`, Redirect URLs에 `http://localhost:3000/admin/auth/callback`
 4. `.env`: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`(Project Settings → API), `ADMIN_EMAILS`, `YAGU_ADMIN_DATABASE_URL`
 
+## 5-2. 관리자 2회차 구현 (2026-12-06)
+
+- 검수 목록 `/admin/stories`: 상태 탭(검수 전·게시·숨김), 요약 없음만, 구단(해외야구 포함), 50개씩. 카드에 #번호·기사 수·시각·구단·뱃지(사진·요약 없음·관리자 요약), 기사 제목 펼치기
+- 일괄 조작(`lib/admin/stories.ts` bulkSetStatus): 게시 draft·hidden → published, 숨김 draft·published → hidden. 한 트랜잭션, for update, 바꿀 수 없는 상태는 건너뜀, audit_log {from, to}
+- 배치(D5): Story.locked → Merger 후보·기준 제외, save_merge 저장 전 reviewed_at 확인, 요약은 summary_by = 'auto'만 (테스트 3개 추가)
+- 014: yagu_web story 정책 → `status in ('published', 'merged')` (merged는 합쳐진 사건 주소 이동용)
+
 ## 6. 구현 회차 (예상, 하루 2시간 기준)
 
 1. 013 마이그레이션(컬럼·audit_log·yagu_admin) + Supabase Auth 설정 + 로그인·`/admin` 접근 막기

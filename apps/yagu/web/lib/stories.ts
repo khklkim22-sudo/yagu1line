@@ -18,7 +18,7 @@ export const OVERSEAS_TEAM_ID = 99;
 
 // summary_rules.yaml photo_prefixes와 같게 (LIKE 패턴, '[' ']'는 LIKE에서 특수 문자가 아니다)
 const PHOTO_PREFIXES = ["[포토]", "[사진]", "[화보]"];
-const PHOTO_PATTERNS = PHOTO_PREFIXES.map((p) => `${p}%`);
+export const PHOTO_PATTERNS = PHOTO_PREFIXES.map((p) => `${p}%`);
 
 export type TeamChip = { code: string; name: string };
 

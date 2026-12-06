@@ -6,8 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 from newscore.llm import LlmError
-from processor.cluster import (OVERSEAS, Clusterer, JudgeCandidate, Story, article_teams, judge_prompt,
-                               make_llm_judge)
+from processor.cluster import (OVERSEAS, Clusterer, JudgeCandidate, OutOfRangeAnswer, Story, article_teams,
+                               judge_prompt, make_llm_judge)
 from processor.similarity import TfidfModel, compile_cluster_rules
 
 RULES = compile_cluster_rules({
@@ -167,11 +167,25 @@ def test_판정기_번호_변환(text, expected):
     assert judge("t", T0, [JudgeCandidate("a", T0, ()), JudgeCandidate("b", T0, ())]) == (expected, 50, 10)
 
 
-@pytest.mark.parametrize("text", ['{"match": 3, "reason": "r"}', '{"match": -1, "reason": "r"}',
-                                  '{"match": true, "reason": "r"}'])
-def test_판정기_범위_밖은_오류(text):
-    with pytest.raises(LlmError):
+@pytest.mark.parametrize("text", ['{"match": 3, "reason": "r"}', '{"match": -1, "reason": "r"}'])
+def test_판정기_범위_밖은_OutOfRangeAnswer(text):
+    with pytest.raises(OutOfRangeAnswer) as e:
         make_llm_judge(fake_client(text), RULES)("t", T0, [JudgeCandidate("a", T0, ()), JudgeCandidate("b", T0, ())])
+    assert (e.value.tokens_in, e.value.tokens_out) == (50, 10)   # 이미 쓴 토큰도 센다
+
+
+def test_판정기_정수가_아니면_LlmError():
+    with pytest.raises(LlmError) as e:
+        make_llm_judge(fake_client('{"match": true, "reason": "r"}'), RULES)("t", T0, [JudgeCandidate("a", T0, ())])
+    assert not isinstance(e.value, OutOfRangeAnswer)
+
+
+def test_AI_답이_범위_밖이면_새_사건():
+    """12/6 article 51328: 후보 1개인데 2라고 답해 15분마다 보류·실패가 반복됨 → 새 사건으로 (사용자 결정 (가))."""
+    c = ai_band_clusterer(FakeJudge(error=OutOfRangeAnswer("match 값이 범위 밖: 2 (후보 1개)", 40, 8)))
+    d = c.process(2, TITLES[2], T0)
+    assert d.action == "ai_bad" and d.clustered and len(c.stories) == 2
+    assert "범위 밖" in d.note and (c.tokens_in, c.tokens_out) == (40, 8)
 
 
 # --- 5회차: 저장 중 연결 끊김 대비, 판정 시간 재기 (processor/__main__.py) ---
@@ -324,6 +338,27 @@ def test_기사_수가_같으면_먼저_생긴_사건으로():
     assert groups == [MergeGroup(2, (1,))]
 
 
+def test_잠긴_사건은_합치기_후보도_기준도_아니다():
+    """관리자가 검수했거나 게시·숨김인 사건(locked)은 자동 합치기에서 빠진다 (관리자 2회차, 설계 D5).
+    판정 질문에도 넣지 않는다 (헛된 Claude 호출 방지)."""
+    a = story(1, [TITLES[0]])
+    b = story(2, [TITLES[1]], first_at=T0 + timedelta(hours=1))
+    c = story(3, [TITLES[2]], first_at=T0 + timedelta(hours=2))
+    b.locked = True
+    judge = FakeMergeJudge({TITLES[0]: {TITLES[1], TITLES[2]}, TITLES[1]: {TITLES[0]}})
+    m = Merger(RULES, judge=judge)
+    assert m.plan([a, b, c], {1, 2, 3}) == [MergeGroup(1, (3,))]
+    assert [call[1] for call in judge.calls] == [[TITLES[2]]]   # a의 후보에 b가 없다, b는 기준으로 질문하지 않는다
+    assert [o.key for _, o in Merger(RULES).candidates(c, [a, b, c])] == [1]
+
+
+def test_잠긴_사건만_남으면_질문하지_않는다():
+    a, b = story(1, [TITLES[0]]), story(2, [TITLES[1]])
+    a.locked = True
+    m = Merger(RULES)
+    assert m.plan([a, b], {1, 2}) == [] and m.asked == 0
+
+
 def test_판정기가_없거나_실패하면_합치지_않는다():
     a, b = story(1, [TITLES[0]]), story(2, [TITLES[1]])
     m = Merger(RULES)
@@ -373,10 +408,10 @@ from processor import store as cluster_store
 
 
 class SqlConn:
-    """execute 호출을 기록하는 가짜 연결. select ... for update에는 statuses를 돌려준다."""
+    """execute 호출을 기록하는 가짜 연결. select ... for update에는 (번호, 상태, 검수 여부)를 돌려준다."""
 
-    def __init__(self, statuses):
-        self.statuses, self.sqls = statuses, []
+    def __init__(self, statuses, reviewed=()):
+        self.statuses, self.reviewed, self.sqls = statuses, set(reviewed), []
 
     def transaction(self):
         return nullcontext()
@@ -384,7 +419,7 @@ class SqlConn:
     def execute(self, query, params=None):
         text = query.as_string(None) if hasattr(query, "as_string") else str(query)
         self.sqls.append(text)
-        rows = list(self.statuses.items()) if "for update" in text else []
+        rows = [(sid, st, sid in self.reviewed) for sid, st in self.statuses.items()] if "for update" in text else []
         return SimpleNamespace(fetchall=lambda: rows, fetchone=lambda: None)
 
 
@@ -402,6 +437,13 @@ def test_공개된_사건은_합치지_않는다():
     conn = SqlConn({10: "draft", 11: "published"})
     assert "draft가 아닌" in cluster_store.save_merge(conn, "public", MergeGroup(10, (11,)), {})
     assert len(conn.sqls) == 1                                 # 확인 select만, update 없음
+
+
+def test_관리자가_검수한_사건은_합치지_않는다():
+    """판정 뒤 저장 전에 관리자가 손댄 사건(reviewed_at) → 건너뜀 (관리자 2회차, 설계 D5)."""
+    conn = SqlConn({10: "draft", 11: "draft"}, reviewed={11})
+    assert "관리자가 검수한" in cluster_store.save_merge(conn, "public", MergeGroup(10, (11,)), {})
+    assert len(conn.sqls) == 1
 
 
 def test_DB에_없는_사건이면_건너뛴다():

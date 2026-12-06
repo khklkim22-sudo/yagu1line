@@ -1,6 +1,7 @@
 // 관리자 첫 화면 `/admin` (관리자 1회차): 로그인한 이메일, 사건 상태별 개수(yagu_admin 연결 확인), 로그아웃.
-// 검수 목록·사건 편집은 관리자 2·3회차 (docs/yagu/ADMIN_DESIGN.md 6장)
+// 검수 목록은 /admin/stories (2회차), 사건 편집은 관리자 3회차 (docs/yagu/ADMIN_DESIGN.md 6장)
 import { Suspense } from "react";
+import Link from "next/link";
 import { requireAdmin } from "@/lib/admin/auth";
 import { getStoryStatusCounts } from "@/lib/admin/db";
 import { signOut } from "./actions";
@@ -48,8 +49,14 @@ async function AdminHome() {
         ))}
       </ul>
 
+      <p>
+        <Link href="/admin/stories" className="my-team-link">
+          검수 목록 열기 →
+        </Link>
+      </p>
+
       <h2 className="section-title">다음 회차</h2>
-      <p className="detail-sub">검수 목록·일괄 게시(2회차), 사건 편집·분리·합치기(3회차)</p>
+      <p className="detail-sub">사건 편집: 요약 수정·대표 기사·분리·합치기 (3회차)</p>
     </>
   );
 }

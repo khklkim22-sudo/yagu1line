@@ -11,6 +11,8 @@
     ai_threshold <= 점수 < assign_threshold → 상위 max_candidates개 사건을 판정기(Claude)에 묻는다 (ai_assign / ai_new)
     점수 < ai_threshold                     → 새 사건 (new)
   판정기가 실패하면(LlmError 등) 그 기사는 묶지 않고 남겨 둔다 (pending → 다음 실행에서 다시).
+  단, 답 번호가 후보 범위 밖이면(OutOfRangeAnswer) 새 사건으로 둔다 (ai_bad). 다시 물어도 같은 답이 나와
+  같은 기사가 15분마다 실패로 반복됐다 (12/6 article 51328, 13:07~ — 사용자 결정 (가)). 잘못 나뉜 것은 관리자 합치기로 고친다.
   판정기가 없으면(dry-run에서 --ai 없음) AI 구간 기사는 임시로 새 사건으로 두고 ai_needed로 표시한다.
 
 한 소식 = 한 카드 (12/3). [포토] 기사도 다른 기사처럼 묶는다 (12/5 사용자 결정).
@@ -55,6 +57,8 @@ class Story:
     article_ids: list[int] = field(default_factory=list)   # 이번 실행에서 붙인 기사
     teams: set[str] = field(default_factory=set)            # 구단 코드 (+ OVERSEAS)
     is_new: bool = False
+    locked: bool = False   # 관리자가 검수했거나(reviewed_at) draft가 아닌 사건 → 자동 합치기 후보·기준에서 뺀다 (관리자 2회차, 설계 D5)
+                           # 새 기사가 붙는 것은 그대로 허용한다
 
     def add(self, article_id: int, title: str, vector: Vector, published_at: datetime) -> None:
         self.titles.append(title)
@@ -75,7 +79,7 @@ class Story:
 @dataclass(frozen=True)
 class Decision:
     article_id: int
-    action: str              # assign / ai_assign / ai_new / new / ai_needed / pending
+    action: str              # assign / ai_assign / ai_new / ai_bad / new / ai_needed / pending
     story_key: int | None    # pending이면 None
     score: float             # 가장 높은 후보 점수 (후보가 없으면 0)
     teams: tuple[str, ...]   # 이 기사의 구단 태그 (OVERSEAS 포함)
@@ -87,6 +91,15 @@ class Decision:
 
 
 OVERSEAS = "OVERSEAS"        # 해외야구 태그 코드 (team.code, migrations/009)
+
+
+class OutOfRangeAnswer(Exception):
+    """판정 답 번호가 후보 범위 밖 (예: 후보 1개인데 2). 같은 질문에 같은 답이 반복되므로 보류하지 않고 새 사건으로 둔다.
+    토큰은 이미 쓴 것이라 함께 넘긴다."""
+
+    def __init__(self, message: str, tokens_in: int = 0, tokens_out: int = 0):
+        super().__init__(message)
+        self.tokens_in, self.tokens_out = tokens_in, tokens_out
 
 
 def article_teams(title: str, tag_rules: TagRules | None = None) -> tuple[str, ...]:
@@ -156,6 +169,11 @@ class Clusterer:
                 return attach(s, "ai_needed")
             try:
                 choice, t_in, t_out = self.judge(title, published_at, [s.judge_view() for s in ai_cands])
+            except OutOfRangeAnswer as e:   # 범위 밖 답 → 새 사건 (보류하면 같은 실패가 계속 반복된다)
+                self.tokens_in += e.tokens_in
+                self.tokens_out += e.tokens_out
+                s = self._new_story(article_id, title, vector, published_at)
+                return attach(s, "ai_bad", str(e))
             except Exception as e:   # 판정 실패 → 묶지 않고 다음 실행에서 다시
                 return Decision(article_id, "pending", None, best, teams, f"{type(e).__name__}: {e}")
             self.tokens_in += t_in
@@ -218,8 +236,10 @@ def make_llm_judge(client, rules: ClusterRules) -> Judge:
                      user=judge_prompt(title, published_at, candidates),
                      schema=JUDGE_SCHEMA, max_tokens=rules.llm_max_tokens, effort=rules.llm_effort)
         match = r.data.get("match")
-        if not isinstance(match, int) or isinstance(match, bool) or not 0 <= match <= len(candidates):
-            raise LlmError(f"match 값이 범위 밖: {match!r} (후보 {len(candidates)}개)")
+        if not isinstance(match, int) or isinstance(match, bool):
+            raise LlmError(f"match 값이 정수가 아님: {match!r}")
+        if not 0 <= match <= len(candidates):
+            raise OutOfRangeAnswer(f"match 값이 범위 밖: {match!r} (후보 {len(candidates)}개)", r.tokens_in, r.tokens_out)
         return (match - 1 if match else None), r.tokens_in, r.tokens_out
 
     return judge
@@ -280,7 +300,7 @@ class Merger:
         lifetime = timedelta(hours=self.rules.max_story_hours)
         out = []
         for o in others:
-            if o.key == story.key or abs(o.first_at - story.first_at) > lifetime:
+            if o.key == story.key or o.locked or abs(o.first_at - story.first_at) > lifetime:
                 continue
             sc = full_score(story, o)
             if sc >= self.rules.merge_threshold or (self.rules.merge_by_team and story.teams & o.teams):
@@ -293,7 +313,7 @@ class Merger:
         """touched(이번 실행에서 만들어지거나 기사가 붙은 사건)마다 후보를 판정해 합칠 묶음을 돌려준다."""
         grouped: set[int] = set()          # 이미 묶음에 들어간 사건 (기준·후보 모두 제외)
         groups = []
-        todo = sorted((s for s in stories if s.key in touched), key=lambda s: (s.first_at, s.key))
+        todo = sorted((s for s in stories if s.key in touched and not s.locked), key=lambda s: (s.first_at, s.key))
         for n, s in enumerate(todo, 1):
             if s.key not in grouped:
                 cands = [o for _, o in self.candidates(s, stories) if o.key not in grouped]

@@ -65,12 +65,14 @@ def load_window_stories(conn, schema: str, since: datetime) -> list[Story]:
     """last_at이 since 이후인 기존 사건과 소속 기사 제목·구단 코드 (벡터는 부르는 쪽이 채운다).
 
     구단 코드는 사건 합치기 후보 조건(구단 공유)에 쓴다 (7회차).
+    locked = 게시·숨김이거나 관리자가 검수한 사건 (migrations/013 reviewed_at, 관리자 2회차) → 자동 합치기에서 뺀다.
     """
     rows = conn.execute(
         sql.SQL("""
             select s.story_id, s.headline, s.rep_article_id, s.first_at, s.last_at, a.title,
                    (select array_agg(tm.code) from {story_team} st join {team} tm using (team_id)
-                     where st.story_id = s.story_id)
+                     where st.story_id = s.story_id),
+                   (s.status <> 'draft' or s.reviewed_at is not null) as locked
               from {story} s join {article} a on a.story_id = s.story_id
              where s.last_at >= %s and s.status <> 'merged'
              order by s.story_id, a.published_at, a.article_id
@@ -79,11 +81,11 @@ def load_window_stories(conn, schema: str, since: datetime) -> list[Story]:
         (since,),
     ).fetchall()
     stories: dict[int, Story] = {}
-    for sid, headline, rep, first_at, last_at, title, teams in rows:
+    for sid, headline, rep, first_at, last_at, title, teams, locked in rows:
         s = stories.get(sid)
         if s is None:
             s = stories[sid] = Story(key=sid, headline=headline, rep_article_id=rep, first_at=first_at, last_at=last_at,
-                                     teams=set(teams or ()))
+                                     teams=set(teams or ()), locked=locked)
         s.titles.append(title)
     return list(stories.values())
 
@@ -174,6 +176,7 @@ def save_merge(conn, schema: str, group: MergeGroup, key_to_id: dict[int, int]) 
     흡수된 사건 행은 지우지 않고 status 'merged' + merged_into + article_count 0 (12/5 사용자 결정).
     흡수된 사건의 story_team 행은 남겨 둔다 (merged는 화면에 안 나오므로 해가 없다, 배치가 DELETE를 하지 않게).
     draft 사건끼리만 합친다 — 공개(published) 사건이 섞이면 건너뛴다 (12/5 사용자 결정).
+    관리자가 검수한 사건(reviewed_at)이 섞여도 건너뛴다 (관리자 2회차, 설계 D5).
     """
     def db_id(key: int) -> int | None:
         return key if key > 0 else key_to_id.get(key)
@@ -185,14 +188,17 @@ def save_merge(conn, schema: str, group: MergeGroup, key_to_id: dict[int, int]) 
     st, ar, tm = table(schema, "story"), table(schema, "article"), table(schema, "story_team")
     ids = [target, *absorbed]
     with conn.transaction():
-        rows = conn.execute(sql.SQL("select story_id, status from {} where story_id = any(%s) for update").format(st),
-                            (ids,)).fetchall()
-        status = dict(rows)
+        rows = conn.execute(sql.SQL("select story_id, status, reviewed_at is not null from {} "
+                                    "where story_id = any(%s) for update").format(st), (ids,)).fetchall()
+        status = {sid: s for sid, s, _ in rows}
         if len(status) != len(ids):
             return "사건 행이 없음"
         not_draft = {sid: s for sid, s in status.items() if s != "draft"}
         if not_draft:
             return f"draft가 아닌 사건: {not_draft}"
+        reviewed = [sid for sid, _, r in rows if r]
+        if reviewed:   # 판정 뒤 관리자가 손댄 사건 (관리자 2회차, 설계 D5)
+            return f"관리자가 검수한 사건: {reviewed}"
         conn.execute(sql.SQL("update {} set story_id = %s where story_id = any(%s)").format(ar), (target, absorbed))
         conn.execute(sql.SQL("""insert into {tm} (story_id, team_id)
                                 select %s, team_id from {tm} where story_id = any(%s)
@@ -230,7 +236,7 @@ def pick_summary_targets(conn, schema: str, rules: SummaryRules, limit: int | No
     SQL은 '요약 안 함 또는 그 뒤 기사가 늘어난 사건'만 읽고, 다시 요약할지는 needs_summary(설정 기준)가 정한다."""
     rows = conn.execute(
         sql.SQL("""select story_id, article_count, summary_article_count from {}
-                    where status = any(%s) and article_count > 0
+                    where status = any(%s) and article_count > 0 and summary_by = 'auto'
                       and (summary_article_count is null or article_count > summary_article_count)
                     order by last_at desc, story_id""").format(table(schema, "story")),
         (list(SUMMARY_STATUSES),),
@@ -242,11 +248,12 @@ def pick_summary_targets(conn, schema: str, rules: SummaryRules, limit: int | No
 def save_summary(conn, schema: str, story_id: int, summary: str | None, article_count: int) -> bool:
     """요약을 저장한다 (11회차). 트랜잭션 하나. summary None = 요약을 비움(사진 사건·검사 실패)이어도
     summarized_at·summary_article_count는 기록해 다음 기준까지 다시 시도하지 않는다.
-    article_count는 요약 입력을 읽을 때의 기사 수. 그 사이 사건이 합쳐졌거나(merged) 상태가 바뀌었으면 False."""
+    article_count는 요약 입력을 읽을 때의 기사 수. 그 사이 사건이 합쳐졌거나(merged) 상태가 바뀌었으면 False.
+    관리자가 고친 요약(summary_by = 'admin', migrations/013)은 덮어쓰지 않는다 (관리자 2회차, 설계 D5)."""
     with conn.transaction():
         cur = conn.execute(
             sql.SQL("""update {} set summary_line = %s, summarized_at = now(), summary_article_count = %s
-                        where story_id = %s and status = any(%s)""").format(table(schema, "story")),
+                        where story_id = %s and status = any(%s) and summary_by = 'auto'""").format(table(schema, "story")),
             (summary, article_count, story_id, list(SUMMARY_STATUSES)),
         )
         return cur.rowcount == 1

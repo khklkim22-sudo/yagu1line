@@ -341,3 +341,91 @@ a {
   border-radius: 10px;
   padding: 10px 12px;
 }
+
+/* 검수 목록 (관리자 2회차) */
+.review-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  background: var(--bg);
+}
+
+.review-all {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  margin-right: auto;
+}
+
+.review-bar .admin-btn {
+  padding: 8px 16px;
+}
+
+.admin-btn-sub {
+  background: var(--chip-bg);
+  color: var(--text);
+}
+
+.review-msg {
+  font-size: 13px;
+  color: var(--muted);
+  width: 100%;
+}
+
+.review-err {
+  color: #c0392b;
+}
+
+.review-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.review-check input {
+  margin-top: 4px;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.review-on {
+  outline: 2px solid var(--chip-on-bg);
+}
+
+.review-articles {
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.review-articles summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.badge {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--chip-bg);
+  color: var(--muted);
+}
+
+.badge-warn {
+  color: #b35c00;
+}
+
+.admin-pager {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 16px;
+  margin: 20px 0;
+}

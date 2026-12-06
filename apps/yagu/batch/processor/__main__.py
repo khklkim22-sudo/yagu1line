@@ -272,6 +272,7 @@ def llm_check(send: bool) -> int:
 
 
 _ACTION_KO = {"assign": "바로 묶기", "ai_assign": "AI → 기존 사건", "ai_new": "AI → 새 사건",
+              "ai_bad": "AI 답 범위 밖 → 새 사건",
               "new": "새 사건", "ai_needed": "AI 판정 필요(임시 새 사건)", "pending": "보류(판정 실패)"}
 
 PROGRESS_EVERY = 10          # cluster 진행 출력 간격 (기사 수)
@@ -590,6 +591,8 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
                 print(f"      · {t}")
             if len(s.titles) - 1 > len(shown):
                 print(f"      · … 외 {len(s.titles) - 1 - len(shown)}건")
+        for d in (d for d in decisions if d.action == "ai_bad"):
+            print(f"  AI 답 범위 밖 → 새 사건: article {d.article_id} ({d.note})")
         ai = [d for d in decisions if d.action in ("ai_assign", "ai_new")]
         if ai:
             titles = {a[0]: a[1] for a in articles}
