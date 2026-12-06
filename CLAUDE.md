@@ -31,6 +31,7 @@
 - 0단계: 모노레포 전환 + newscore 추출 (야구한줄 동작은 그대로). **완료**, main 병합 (2026-12-04). 기준점은 `before-monorepo` 브랜치.
 - 진행: 코리안리거 1단계 (수집·선수 매칭·후보 발견). 1~9회차 완료 (5회차: 무료 다국어 검색 소스 없음 → 구단별 RSS·별칭 보강, 8회차: 후보 발견, 9회차: 리포트 SQL). **klb 수집 시작 2026-12-05 14:54 KST** → 7일 집계 중. Google 뉴스 RSS는 robots.txt 금지로 미사용 (TECH_SPEC 4-1). 다음: 12/12 14:54 KST 이후 `tools/klb_stage1_report.sql`로 1단계 판정(TECH_SPEC 14장) → 범위 재검토.
 - 야구한줄 2단계(묶기·요약)는 **1~11회차 완료, 2026-12-06 닫음** (구단 태깅, 제목 유사도, Claude 연결, 묶기·합치기, Actions 자동 묶기, 한 줄 요약 저장·Actions 자동 요약 — `apps/yagu/CLAUDE.md`).
+  **12/6 추가 결정: klb 측정이 끝나는 12/12까지 야구한줄 3단계(웹) 1회차를 한다** (로컬 전용, 읽기 전용 3개 화면). 12/12부터는 klb 판정이 우선.
   남은 과제(klb 다음에 다시 정함): 합치기 누락(원태인 잔류 494·509·504 등), 긴 고유명사의 15자 재현 검사 오탐(339·259·245), 묶기 정확도 검수.
   **순서 변경 (2026-12-06 결정): 야구한줄은 11회차(요약 저장·기존 사건 채우기·Actions 자동 요약)까지 마치고 2단계를 닫은 뒤 klb로 전환한다.**
   이후 야구한줄은 수집·묶기·요약 자동 운영만 한다 (묶기 정확도 검수·3단계 이후는 klb 다음에 다시 정한다).
@@ -44,9 +45,9 @@
 ```
 packages/newscore/   공통 Python 패키지 (서비스 로직을 넣지 않는다) — newscore/, tests/
 apps/yagu/batch/     야구한줄 배치 — collector/(수집), processor/(2단계 묶기·요약·태깅), config/, tests/, requirements.txt
-apps/yagu/web/       야구한줄 웹 (아직 없음)
+apps/yagu/web/       야구한줄 웹 (Next.js 16, 로컬 전용 — 홈·팀 피드·사건 상세, yagu_web 읽기 전용 계정)
 apps/klb/batch/      코리안리거 배치 — klb/(collect, match+후보, retention), config/, tests/, requirements.txt (web/은 아직 없음)
-db/yagu/migrations/  야구한줄 마이그레이션 (001~011 적용됨)
+db/yagu/migrations/  야구한줄 마이그레이션 (001~012 적용됨)
 db/klb/migrations/   코리안리거 마이그레이션 (001~008 적용됨)
 docs/                공통 문서 (newscore-contract.md)
 docs/yagu/           야구한줄 기획·설계 문서
@@ -101,6 +102,13 @@ python tools/compare_collect.py    # newscore 변경 후: 리팩터링 전(befor
 # 야구한줄 수집 (dry-run, DB 쓰기 없음) — apps/yagu/batch에서 실행
 cd apps\yagu\batch
 python -m collector run --dry-run
+cd ..\..\..
+
+# 야구한줄 웹 (로컬 전용, YAGU_WEB_DATABASE_URL 사용) — apps/yagu/web에서 실행
+cd apps\yagu\web
+npm install        # 처음 한 번
+npm run dev        # http://localhost:3000
+npm run build      # 타입 검사 + 빌드 확인
 cd ..\..\..
 
 # 코리안리거 수집 (dry-run, DB 쓰기 없음, KLB_DATABASE_URL 사용) — apps/klb/batch에서 실행

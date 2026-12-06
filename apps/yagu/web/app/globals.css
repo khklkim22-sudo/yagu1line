@@ -1,0 +1,223 @@
+/* 야구한줄 기본 스타일 — 모바일 우선, 본문 폭 최대 640px (PRD 5장: 모바일 화면 기준) */
+
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --text: #16181d;
+  --muted: #5f6670;
+  --line: #e3e6ea;
+  --accent: #0b5cad;
+  --chip-bg: #eef1f5;
+  --chip-on-bg: #0b5cad;
+  --chip-on-text: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101215;
+    --surface: #1a1d22;
+    --text: #e8eaed;
+    --muted: #9aa1ab;
+    --line: #2a2e35;
+    --accent: #6fb0ff;
+    --chip-bg: #262a31;
+    --chip-on-bg: #6fb0ff;
+    --chip-on-text: #0b1420;
+  }
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  word-break: keep-all; /* 한국어 단어 중간에서 줄바꿈하지 않기 */
+  overflow-wrap: anywhere;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.site-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 14px 16px 6px;
+}
+
+.logo {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.dev-badge {
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+.container {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 0 16px 48px;
+}
+
+.team-nav {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 8px 0 4px;
+  scrollbar-width: none;
+}
+
+.team-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.chip {
+  flex: none;
+  display: inline-block;
+  font-size: 13px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--chip-bg);
+  color: var(--text);
+}
+
+.chip-on {
+  background: var(--chip-on-bg);
+  color: var(--chip-on-text);
+  font-weight: 600;
+}
+
+.section-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--muted);
+  margin: 22px 0 8px;
+}
+
+.page-title {
+  font-size: 22px;
+  font-weight: 800;
+  margin: 14px 0 4px;
+}
+
+.card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 14px 12px;
+}
+
+.card-link {
+  display: block;
+}
+
+.card-title {
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.card-headline {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.card-meta .chip {
+  font-size: 12px;
+  padding: 1px 8px;
+}
+
+.detail {
+  margin-top: 12px;
+}
+
+.detail-title {
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1.4;
+  margin-top: 10px;
+}
+
+.detail-sub {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.article-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.article-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--line);
+}
+
+.article-list li:first-child {
+  border-top: none;
+}
+
+.article-list a {
+  color: var(--accent);
+}
+
+.article-list a:hover {
+  text-decoration: underline;
+}
+
+.article-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.loading,
+.empty {
+  padding: 32px 0;
+  text-align: center;
+  color: var(--muted);
+}

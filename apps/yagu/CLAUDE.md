@@ -6,7 +6,7 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
 기획 `docs/yagu/PRD.md`, 설계 `docs/yagu/TECH_SPEC.md`, 스키마 원본 `docs/yagu/schema.sql`, `docs/yagu/seed.sql`
 (원본은 처음 설계본이고, 최신 상태는 `db/yagu/migrations/`).
 
-## 현재 범위: 1단계 "수집 기반" (완료, 운영 중) + 2단계 "묶기·요약" (완료 2026-12-06, 자동 운영 중)
+## 현재 범위: 1단계 "수집 기반" (완료, 운영 중) + 2단계 "묶기·요약" (완료 2026-12-06, 자동 운영 중) + 3단계 "웹" 1회차 (12/6~)
 - 포함: 수집기(`apps/yagu/batch`), 마이그레이션(`db/yagu/migrations/`), pytest, GitHub Actions 수집 워크플로
 - 2단계: 처리 패키지 `apps/yagu/batch/processor/` (수집기와 분리). 12/3 승인 계획의 10회차를 따른다
   (묶기 = 글자 2-gram TF-IDF 후보 + 애매할 때만 Claude Haiku 판정, 한 소식 = 한 카드, 요약·판정 입력은 제목만).
@@ -67,7 +67,19 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
   - 유료 API 호출은 사용자 확인 후에만 한다 (`llm-check`도 `--send`를 줄 때만 호출).
   - **베타까지는 동작 여부만 확인하고 토큰 상한은 만들지 않는다** (2026-12-05 사용자 결정, 베타 테스트 이후 검토).
   - 인증: 로컬은 `ant auth login`(권장) 또는 `.env`의 `ANTHROPIC_API_KEY`. Actions는 Secret `ANTHROPIC_API_KEY` (9회차 자동 묶기).
-- **제외**: 웹 화면(Next.js, 예정 위치 `apps/yagu/web/`) — 요청이 없으면 만들지 않는다.
+- 3단계 웹 1회차 (12/6 승인, 결정 A~C): `apps/yagu/web/` Next.js 16(App Router, TypeScript, 일반 CSS, Cache Components 켜짐), 라이브러리 `postgres`(3.4.10).
+  - **로컬 전용**(배포 안 함 — 저작권 정리는 베타 공개 전 조건). 화면 3개: 홈 `/`, 팀 피드 `/team/[code]`, 사건 상세 `/story/[id]`.
+  - (A) 접속은 읽기 전용 역할 `yagu_web`(012, SELECT만, article.rss_desc 컬럼 권한 없음, 이 역할만의 RLS 읽기 정책) + 세션 read-only. 환경 변수 `YAGU_WEB_DATABASE_URL`(최상위 .env).
+  - (B) 해외야구 태그'만' 붙은 사건은 숨김, KBO 구단 태그도 있으면 표시. (C) 홈 = 최근 24시간 사건 기사 많은 순 20 + 지난 소식 최근 순 30.
+  - draft도 보인다 (게시 흐름 없음, 화면에 '개발용' 표시). **공개 배포 전에 story 정책을 published만으로 바꾼다** (새 마이그레이션).
+  - merged 사건 주소는 남은 사건으로 이동(307), 없는 사건·구단은 not-found. 조회 SQL은 `web/lib/stories.ts`에만 둔다.
+  - Cache Components: DB를 읽는 컴포넌트는 `<Suspense>` 안에서 `await connection()` 후 조회 (요청마다 새로 읽음). Next.js 16 문서는 `web/node_modules/next/dist/docs/`.
+  - 확인(12/6, 012 적용 전이라 배치 계정 + 읽기 전용 세션으로 시험): 홈 카드 50, 삼성 피드, 494 상세(원문 24), 509→494 이동, 해외야구 184 숨김, build·lint 통과.
+  - 012 적용·확인(12/6): yagu_web 접속으로 사건 326·기사 제목 645 읽기, rss_desc·batch_run 읽기와 수정은 InsufficientPrivilege. 홈 50·LG 10·494 원문 24.
+  - 사진 사건(모든 제목이 [포토]·[사진]·[화보]): 홈에서 각 구역 맨 아래로 (12/6 결정 (가), 팀 피드·상세는 그대로). 머리말은 summary_rules.yaml과 같게 유지.
+    구역마다 개수 제한(20·30)이 있어 사진 사건은 다른 사건이 충분하면 홈에서 사실상 안 보인다 (12/6 확인).
+  - 남은 점: 스트리밍이라 not-found도 HTTP 200 (공개 전 SEO 작업 때 정리). 2회차 후보: 응원팀 저장.
+- **제외**: 관리자 화면·게시 흐름·응원팀 저장(2회차 후보)·배포·광고·GA.
 - 개발 일정(TECH_SPEC 로드맵 기간)은 유지한다. 저작권 확인은 병행하며 베타 공개 전 조건으로만 둔다.
 
 ## 야구한줄 원칙 (공통 저작권 원칙에 더해)
@@ -84,7 +96,7 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
 - 스키마: `public` (설정 `YAGU_DB_SCHEMA`, 기본 public, 2026-12-04 확인).
 - 마이그레이션: `db/yagu/migrations/` 001~007 적용됨. 008(KBO 10개 구단, 데이터만) 적용됨 (12/5).
   009(해외야구 가짜 구단 행 team_id 99, 데이터만) 적용됨 (12/5). 010(story 'merged' + merged_into) 적용됨 (12/5).
-  011(story.summary_article_count) 적용됨 (12/6). 새 번호는 012부터.
+  011(story.summary_article_count) 적용됨 (12/6). 012(웹 읽기 전용 역할 yagu_web + RLS 읽기 정책) 적용됨 (12/6). 새 번호는 013부터.
   - 구단 목록을 읽는 화면·쿼리는 team_id 99(OVERSEAS)를 뺀다.
   - 사건을 읽는 화면·쿼리는 status 'merged'(합쳐진 사건, 010)를 뺀다.
   - 006은 확장 pg_cron·pg_net과 예약 작업 `yagu-collect-dispatch` (public 테이블 변경 없음).

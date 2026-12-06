@@ -516,6 +516,7 @@ GitHub Actions 스케줄은 정시보다 늦게 실행될 수 있다. `batch_run
 | `ALERT_TELEGRAM_TOKEN`, `ALERT_TELEGRAM_CHAT_ID` | 배치 | 장애 알림 (이메일로 바꿀 수 있음) |
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | 웹 | 관리자 로그인 |
 | `KLB_WEB_DATABASE_URL` | 웹 | `klb_web` 역할 접속 문자열 |
+| `YAGU_WEB_DATABASE_URL` | 야구한줄 웹 | `yagu_web` 역할(읽기 전용, rss_desc 권한 없음) 접속 문자열 (db/yagu/migrations/012, 2026-12-06) |
 | `SUPABASE_SERVICE_ROLE_KEY` | 웹 서버 | 관리자 서버 액션 전용, 브라우저 노출 금지 |
 | `ADMIN_EMAILS` | 웹 | 관리자 허용 이메일 (쉼표 구분) |
 | `NEXT_PUBLIC_GA_ID`, `NEXT_PUBLIC_ADSENSE_CLIENT` | 웹 | 분석·광고 |
