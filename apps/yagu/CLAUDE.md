@@ -53,7 +53,15 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
     입력은 제목만(PRD 9장 rss_desc 항목은 상담 전까지 미결정 유지), 사진 기사만 모인 사건은 요약 안 함(결정 (가)).
     1차 비교(제목만 vs 제목+설명, 20개) → 프롬프트 보완(사건을 설명, 핵심 사건 하나, 숫자 뜻 유지) + 한 문장 검사 → 2차 20개 중 15개 통과·5개 사진 건너뜀.
     남은 약점: 제목에 이름이 없는 사건(394, 사실은 461 페덱과 같은 소식 — 합치기 누락)은 부정확하다.
-  - 다음: 11회차 — migrations/011(summary_article_count), 요약 저장·기존 사건 채우기, Actions 자동 요약 단계. 자동 묶기 첫 주 측정은 계속
+  - 11회차 요약 저장 (12/6 승인, A~D 추천안): migrations/011(`story.summary_article_count`), `summarize`(dry-run 없이)가 저장,
+    batch_run job_name 'summarize'. 대상 = 요약 안 한 사건 + 기사가 3배 이상·5건 이상 는 사건(`resummary_ratio`·`resummary_min_added`), 최근 사건부터.
+    요약을 비운 사건(사진 사건·검사 실패)도 summarized_at·summary_article_count 기록(15분마다 다시 호출 안 함). 호출 오류는 저장 안 함 → 다음 실행에서 재시도, batch_run failed·종료 코드 1.
+    저장하는 요약의 입력은 제목만(`--input desc·both`는 dry-run 전용). dry-run도 실제 대상(기본 20개)을 쓴다 (10회차 시험용 섞어 고르기는 없앰, 특정 사건은 `--story`).
+    기존 사건 채우기 = 로컬 1회 실행(C), Actions `collect.yml` '요약 실행' 단계(`--limit 50`, `if: !cancelled()`)(D).
+    011 적용(12/6) → dry-run 5개 통과 → 20개 저장(batch_run 823, 통과 20). 검수: '…짚은 기사다'(498)·'…보도다'(499)·'트럼프 전 대통령'(501, 제목에 없는 수식어).
+    → 보완(사용자 결정 (가)): `banned_endings`(기사다·보도다·소식이다 등으로 끝나면 한 번 다시 요청), 프롬프트 규칙 1에 '제목에 없는 직함·전직/현직 수식어 금지'.
+    498·499·501은 `--story`로 다시 저장(batch_run 824). 채우기 292개(batch_run 825, 12분): 통과 246(다시 요청 후 20), 사진 43,
+    검사 실패 3(339·259·245 — 긴 행사·대회 이름이 15자 재현 검사에 걸린 오탐, 요약 비움), 호출 오류 0, Claude 272회. 남은 약점: 원태인 잔류처럼 합치기 누락 사건(494·509·504)은 비슷한 요약이 여러 카드에 붙는다.
   - **12/6 결정: 11회차까지 마치고 2단계를 닫은 뒤 klb로 전환.** 이후 야구한줄은 자동 운영만 (묶기 검수·3단계 이후는 klb 다음에 다시 정함)
   - 유료 API 호출은 사용자 확인 후에만 한다 (`llm-check`도 `--send`를 줄 때만 호출).
   - **베타까지는 동작 여부만 확인하고 토큰 상한은 만들지 않는다** (2026-12-05 사용자 결정, 베타 테스트 이후 검토).
@@ -74,7 +82,8 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
   (TECH_SPEC 13장의 `YAGU_DATABASE_URL`이 아니라 운영 중인 이름을 유지한다).
 - 스키마: `public` (설정 `YAGU_DB_SCHEMA`, 기본 public, 2026-12-04 확인).
 - 마이그레이션: `db/yagu/migrations/` 001~007 적용됨. 008(KBO 10개 구단, 데이터만) 적용됨 (12/5).
-  009(해외야구 가짜 구단 행 team_id 99, 데이터만) 적용됨 (12/5). 010(story 'merged' + merged_into) 적용됨 (12/5). 새 번호는 011부터.
+  009(해외야구 가짜 구단 행 team_id 99, 데이터만) 적용됨 (12/5). 010(story 'merged' + merged_into) 적용됨 (12/5).
+  011(story.summary_article_count) 적용됨 (12/6). 새 번호는 012부터.
   - 구단 목록을 읽는 화면·쿼리는 team_id 99(OVERSEAS)를 뺀다.
   - 사건을 읽는 화면·쿼리는 status 'merged'(합쳐진 사건, 010)를 뺀다.
   - 006은 확장 pg_cron·pg_net과 예약 작업 `yagu-collect-dispatch` (public 테이블 변경 없음).
@@ -116,9 +125,9 @@ batch/
 │                  filters(야구 필터), inspect_feed(피드 점검), settings(.env·환경 변수)
 ├─ processor/      2단계 처리 (수집기와 분리): __main__(명령), tagging(구단 태깅),
 │                  textnorm(제목 정규화), similarity(TF-IDF 유사도·묶기 규칙 읽기),
-│                  cluster(묶기 판정·Claude 판정기), store(묶기 DB 쓰기) — 이후 summarize
+│                  cluster(묶기 판정·Claude 판정기), summary(한 줄 요약·검사), store(묶기·요약 DB 쓰기)
 ├─ config/         filter_rules.yaml, url_rules.yaml, team_aliases.yaml(구단 별칭·해외야구 용어),
-│                  cluster_rules.yaml(묶기 임계값·시간창)
+│                  cluster_rules.yaml(묶기 임계값·시간창), summary_rules.yaml(요약 길이·검사·다시 요약 기준)
 ├─ tests/          야구한줄 pytest (공통 모듈 테스트는 packages/newscore/tests)
 └─ requirements.txt  고정 버전 (Python 3.12)
 ```
@@ -137,10 +146,12 @@ python -m processor cluster --dry-run [--ai] [--limit N]   # 묶기 결과만 �
 python -m processor cluster [--limit N]           # 실제 묶기 (운영 DB 쓰기 + Claude 판정, 사용자 확인 후)
 python -m processor cluster-report [--min N] [--limit N] [--story ID ...]  # 묶인 사건의 기사 제목 (검수용, DB 읽기만)
 python -m processor summarize --dry-run [--limit 20] [--story ID ...] [--input title|desc|both]  # 한 줄 요약 시험 (DB 읽기만, Claude 호출)
+python -m processor summarize [--limit N] [--story ID ...]   # 요약 저장 (운영 DB 쓰기 + Claude, 사용자 확인 후. 011 필요)
 python -m processor cluster --dry-run [--ai] --replay 2026-12-01 2026-12-03   # 그 기간을 처음부터 다시 묶어 보기 (규칙 비교, DB 읽기만, 합치기 포함)
 ```
 - 자동 수집: `.github/workflows/collect.yml` (매시 7·22·37·52분 + 수동 실행, Secret `DATABASE_URL`).
   수집 다음 단계로 사건 묶기·합치기를 한다 (9회차, Secret `ANTHROPIC_API_KEY`, 한 번에 최대 150건, 제한 시간 15분).
+  그다음 단계로 한 줄 요약 (11회차, 한 번에 최대 50개 사건).
   - 실행 요청은 Supabase pg_cron이 한다 (006). GitHub schedule은 거의 실행되지 않아 백업으로만 둔다.
   - 토큰은 Vault `github_dispatch_token` (Fine-grained, yagu1line만, Actions: Read and write). 만료되면 수집이 멈춘다.
   - 응답 확인: `net._http_response.status_code` — 204 정상, 401 토큰 값, 403 권한·저장소 선택, 404 경로.

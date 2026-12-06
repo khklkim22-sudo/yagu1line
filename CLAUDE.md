@@ -33,7 +33,7 @@
 - 야구한줄 2단계(묶기·요약)는 1~10회차 완료 (구단 태깅, 제목 유사도, Claude 연결, 묶기·합치기, Actions 자동 묶기, 요약 dry-run 시험 — `apps/yagu/CLAUDE.md`).
   **순서 변경 (2026-12-06 결정): 야구한줄은 11회차(요약 저장·기존 사건 채우기·Actions 자동 요약)까지 마치고 2단계를 닫은 뒤 klb로 전환한다.**
   이후 야구한줄은 수집·묶기·요약 자동 운영만 한다 (묶기 정확도 검수·3단계 이후는 klb 다음에 다시 정한다).
-  11회차는 klb 측정이 끝나는 12/12 전에 마친다. 그 사이 klb는 점검(리포트·피드)만 한다.
+  11회차는 klb 측정이 끝나는 12/12 전에 마친다. **11회차 (12/6)**: 011 적용, 기존 사건 292개 요약 저장(batch_run 825), Actions 자동 요약 push → 정기 실행 1~2회 확인 뒤 2단계 닫음. 그 사이 klb는 점검(리포트·피드)만 한다.
   베타까지는 LLM 동작 여부만 확인하고 토큰 상한은 베타 테스트 이후 정한다 (12/5 결정).
   klb 측정 기간에는 klb 수집·매칭 코드를 바꾸지 않는다. 웹은 요청이 있을 때만 한다.
 - 단계별 완료 기준은 `docs/klb/TECH_SPEC.md` 14장을 따른다.
@@ -45,13 +45,13 @@ packages/newscore/   공통 Python 패키지 (서비스 로직을 넣지 않는�
 apps/yagu/batch/     야구한줄 배치 — collector/(수집), processor/(2단계 묶기·요약·태깅), config/, tests/, requirements.txt
 apps/yagu/web/       야구한줄 웹 (아직 없음)
 apps/klb/batch/      코리안리거 배치 — klb/(collect, match+후보, retention), config/, tests/, requirements.txt (web/은 아직 없음)
-db/yagu/migrations/  야구한줄 마이그레이션 (001~010 적용됨)
+db/yagu/migrations/  야구한줄 마이그레이션 (001~011 적용됨)
 db/klb/migrations/   코리안리거 마이그레이션 (001~008 적용됨)
 docs/                공통 문서 (newscore-contract.md)
 docs/yagu/           야구한줄 기획·설계 문서
 docs/klb/            코리안리거 브리핑 기획·설계 문서
 tools/               일회성·점검 스크립트 (compare_collect.py, klb_inspect_feeds.py, klb_stage1_report.sql·.py — .py는 SQL 블록을 읽기 전용으로 실행, yagu_cluster_reset.sql — 사용자가 한 번 실행)
-.github/workflows/   collect.yml (야구한줄 수집 + 사건 묶기), klb-collect.yml (코리안리거 수집) — 둘 다 pg_cron이 실행 요청
+.github/workflows/   collect.yml (야구한줄 수집 + 사건 묶기 + 한 줄 요약), klb-collect.yml (코리안리거 수집) — 둘 다 pg_cron이 실행 요청
 ```
 
 ## 반드시 지킬 것

@@ -5,13 +5,14 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from processor.summary import (SummaryArticle, SummaryStory, check_summary, compile_summary_rules,
-                               load_summary_rules, longest_common_run, pick_articles, summarize_story,
-                               summary_prompt)
+                               load_summary_rules, longest_common_run, needs_summary, pick_articles,
+                               summarize_story, summary_prompt)
 
 UTC = timezone.utc
-RULES = compile_summary_rules({"target_chars": 60, "max_chars": 80, "max_titles": 4,
-                               "copy_chars": 15, "desc_chars": 20,
-                               "photo_prefixes": ["[포토]", "[사진]"]})
+BASE = {"target_chars": 60, "max_chars": 80, "max_titles": 8, "copy_chars": 15, "desc_chars": 200,
+        "resummary_ratio": 3, "resummary_min_added": 5, "photo_prefixes": ["[포토]"],
+        "banned_endings": ["기사다", "보도다", "소식이다"]}
+RULES = compile_summary_rules({**BASE, "max_titles": 4, "desc_chars": 20, "photo_prefixes": ["[포토]", "[사진]"]})
 
 
 def art(i, title, desc=None):
@@ -30,12 +31,21 @@ def test_real_rules_file_loads():
     assert r.target_chars <= r.max_chars <= 200
 
 
+def test_base_rules_ok():
+    compile_summary_rules(BASE)
+
+
 @pytest.mark.parametrize("raw", [
-    {"target_chars": 60, "max_chars": 80, "max_titles": 8, "copy_chars": 15, "photo_prefixes": ["[포토]"]},  # 빠짐
-    {"target_chars": 90, "max_chars": 80, "max_titles": 8, "copy_chars": 15, "desc_chars": 200, "photo_prefixes": ["[포토]"]},  # 목표 > 최대
-    {"target_chars": 60, "max_chars": 250, "max_titles": 8, "copy_chars": 15, "desc_chars": 200, "photo_prefixes": ["[포토]"]},  # varchar(200) 초과
-    {"target_chars": 60, "max_chars": 80, "max_titles": 1, "copy_chars": 15, "desc_chars": 200, "photo_prefixes": ["[포토]"]},
-    {"target_chars": 60, "max_chars": 80, "max_titles": 8, "copy_chars": 0, "desc_chars": 200, "photo_prefixes": ["[포토]"]},
+    {k: v for k, v in BASE.items() if k != "desc_chars"},           # 빠짐
+    {k: v for k, v in BASE.items() if k != "resummary_ratio"},      # 빠짐 (11회차)
+    {**BASE, "target_chars": 90},                                    # 목표 > 최대
+    {**BASE, "max_chars": 250},                                      # varchar(200) 초과
+    {**BASE, "max_titles": 1},
+    {**BASE, "copy_chars": 0},
+    {**BASE, "resummary_ratio": 1},                                  # 기사가 늘 때마다 다시 요약하게 됨
+    {**BASE, "resummary_min_added": 0},
+    {k: v for k, v in BASE.items() if k != "banned_endings"},       # 빠짐 (11회차 보완)
+    {**BASE, "banned_endings": [" "]},
 ])
 def test_bad_rules_rejected(raw):
     with pytest.raises(ValueError):
@@ -161,5 +171,50 @@ def test_mixed_photo_story_is_summarized():
 
 def test_rules_need_photo_prefixes():
     with pytest.raises(ValueError):
-        compile_summary_rules({"target_chars": 60, "max_chars": 80, "max_titles": 8, "copy_chars": 15,
-                               "desc_chars": 200, "photo_prefixes": [""]})
+        compile_summary_rules({**BASE, "photo_prefixes": [""]})
+
+
+# --- 다시 요약 기준 (11회차) ---
+
+@pytest.mark.parametrize("count, summarized, expected", [
+    (1, None, True),      # 아직 요약 안 함
+    (0, None, False),     # 기사 없는 사건 (흡수된 사건은 0)
+    (1, 1, False),
+    (5, 1, False),        # 5배지만 4건만 늘었음
+    (6, 1, True),         # 1→6
+    (8, 3, False),        # 3배 안 됨 (3→9는 3배·6건이라 다시 요약)
+    (10, 3, True),        # 3→10 (TECH_SPEC 예)
+    (29, 10, False),
+    (30, 10, True),
+])
+def test_needs_summary(count, summarized, expected):
+    assert needs_summary(count, summarized, RULES) is expected
+
+
+def test_real_rules_resummary_values():
+    r = load_summary_rules()
+    assert (r.resummary_ratio, r.resummary_min_added) == (3, 5)
+
+
+def test_input_desc_only_with_dry_run():
+    from processor.__main__ import main
+    with pytest.raises(SystemExit):
+        main(["summarize", "--input", "both"])
+
+
+# --- 기사·보도를 주어로 쓴 끝맺음 (11회차 보완) ---
+
+@pytest.mark.parametrize("text, banned", [
+    ("구자욱과 원태인의 선택을 비교하며 선수의 고민을 짚은 기사다.", True),      # 498
+    ("김혜성이 텍사스로 트레이드될 수 있다는 이적설이 나왔다는 보도다.", True),  # 499
+    ("원태인이 삼성에 남는다는 소식이다", True),                                # 마침표 없어도
+    ("26홈런 거포 외국인 타자가 KBO 구단과 계약에 임박했다는 보도가 나왔다.", False),
+    ("원태인이 삼성과 계약해 잔류할 전망이다.", False),
+])
+def test_check_summary_banned_endings(text, banned):
+    problem = check_summary(text, ["관련 없는 제목"], RULES)
+    assert (problem is not None and "주어" in problem) is banned
+
+
+def test_real_rules_have_banned_endings():
+    assert "기사다" in load_summary_rules().banned_endings

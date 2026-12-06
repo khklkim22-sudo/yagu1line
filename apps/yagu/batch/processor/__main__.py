@@ -15,9 +15,10 @@
       묶인 사건과 소속 기사 제목 (검수용, DB 읽기만).
   python -m processor cluster --dry-run [--ai] --replay 2026-12-01 2026-12-03
       그 기간(KST) 기사를 상태와 상관없이 기존 사건 없이 처음부터 다시 묶어 본다 (규칙 비교용, DB 읽기만, 6회차).
-  python -m processor summarize --dry-run [--limit N] [--story ID ...] [--input title|desc|both]
-      사건 한 줄 요약을 Claude로 만들어 출력만 한다 (10회차, DB 읽기만, 소액 과금). 기본은 시험용 사건 20개
-      (기사 많은 사건·2~9건 사건·1건 사건을 섞어서). both는 같은 사건을 '제목만'과 '제목+설명'으로 각각 요약해 비교한다.
+  python -m processor summarize [--dry-run] [--limit N] [--story ID ...] [--input title|desc|both]
+      사건 한 줄 요약 (10회차 시험, 11회차 저장). 대상은 아직 요약 안 한 사건과 기사가 크게 는 사건
+      (config/summary_rules.yaml resummary_*), 최근 사건부터. 실제 실행은 story.summary_line 등에 저장하고 batch_run('summarize')을 남긴다.
+      --dry-run은 DB 읽기만 (기본 20개). --story는 기준과 상관없이 그 사건만. desc·both(제목+설명 비교)는 --dry-run 전용.
   cluster는 묶기 뒤 사건 합치기(같은 소식으로 쪼개진 사건 합치기, 7회차)까지 한다.
   실제 실행은 합친 결과를 저장한다: 흡수된 사건은 status 'merged' + merged_into (8회차, migrations/010).
 """
@@ -606,10 +607,17 @@ def cluster_command(dry_run: bool, use_ai: bool, limit: int | None, samples: int
     return 0
 
 
-def summarize_command(limit: int, story_ids: list[int] | None, input_mode: str) -> int:
-    """사건 한 줄 요약 시험 (10회차, dry-run 전용: DB 읽기만, Claude 호출은 사건마다 1~2회 × 입력 방식 수)."""
+def summarize_command(dry_run: bool, limit: int | None, story_ids: list[int] | None, input_mode: str) -> int:
+    """사건 한 줄 요약 (10회차 시험, 11회차 저장).
+
+    대상: --story가 있으면 그 사건(draft·published), 없으면 아직 요약 안 했거나 기사가 크게 는 사건 (store.pick_summary_targets).
+    실제 실행: 사건마다 요약을 저장한다 (요약을 비운 사건도 summarized_at·summary_article_count 기록).
+    호출 오류(키·네트워크)가 난 사건은 저장하지 않아 다음 실행에서 다시 시도하고, batch_run은 failed + 종료 코드 1.
+    --dry-run: DB 읽기만 (Claude는 호출한다, 사건마다 1~2회 × 입력 방식 수).
+    """
     import time
 
+    from newscore import batchlog
     from newscore import store as ns_store
 
     from collector.settings import get_settings
@@ -623,62 +631,110 @@ def summarize_command(limit: int, story_ids: list[int] | None, input_mode: str) 
     if not settings.database_url:
         print("DATABASE_URL이 없습니다. 저장소 최상위 .env를 확인하세요.")
         return 1
+    schema = settings.db_schema
     modes = {"title": [False], "desc": [True], "both": [False, True]}[input_mode]
-    with ns_store.connect(settings.database_url, application_name="yagu-summary") as conn:
-        conn.read_only = True
-        ids = story_ids or store.pick_summary_stories(conn, settings.db_schema, limit)
-        stories = store.load_summary_stories(conn, settings.db_schema, ids, with_desc=True in modes)
-    if not stories:
-        print("요약할 사건(draft)이 없습니다.")
-        return 0
 
-    from newscore.llm import make_client
-    ask = make_llm_ask(make_client(), llm_rules)
-    label = {False: "제목만", True: "제목+설명"}
-    totals = {m: Counter() for m in modes}
-    started = time.monotonic()
-    for i, s in enumerate(stories, 1):
-        print(f"\n■ 사건 {s.story_id} · 기사 {s.article_count}건 · 구단 {s.teams or '-'}")
-        print(f"  대표: {s.headline}")
-        for a in s.articles[1:4]:
-            print(f"      · {a.title}")
-        if len(s.articles) > 4:
-            print(f"      · … 외 {len(s.articles) - 4}건")
-        for use_desc in modes:
-            r = summarize_story(s, ask, rules, use_desc)
-            c = totals[use_desc]
-            c["calls"] += r.attempts
-            c["tokens_in"] += r.tokens_in
-            c["tokens_out"] += r.tokens_out
-            tag = f"  [{label[use_desc]}]"
-            if r.skipped:
-                c["skipped"] += 1
-                print(f"{tag} — 요약 안 함: {r.skipped}")
-                continue
-            if r.error:
-                c["error"] += 1
-                print(f"{tag} ✗ 호출 오류: {r.error}")
-                continue
-            if r.summary is None:
-                c["rejected"] += 1
-                print(f"{tag} ✗ 검사 통과 못 함 ({r.problem}): {r.rejected}")
-            else:
-                c["ok"] += 1
-                if r.first_problem:
-                    c["retried"] += 1
-                print(f"{tag} {r.summary}  ({len(r.summary)}자"
-                      + (f", 다시 요청: {r.first_problem}" if r.first_problem else "") + ")")
-            print(f"      이유: {r.reason}")
-        if i % 10 == 0:
-            print(f"  … {i}/{len(stories)}개 사건, {time.monotonic() - started:.0f}초", flush=True)
+    def connect():
+        c = ns_store.connect(settings.database_url, application_name="yagu-summary")
+        if dry_run:
+            c.read_only = True
+        return c
 
-    print(f"\n[dry-run] 사건 {len(stories)}개, {time.monotonic() - started:.0f}초")
+    with connect() as conn:
+        if not store.has_summary_count_column(conn, schema):
+            print("story.summary_article_count가 없습니다. db/yagu/migrations/011을 먼저 적용하세요.")
+            return 1
+        ids = story_ids or store.pick_summary_targets(conn, schema, rules, limit)
+        stories = store.load_summary_stories(conn, schema, ids, with_desc=True in modes) if ids else []
+        if not stories:
+            print("요약할 사건이 없습니다.")
+            return 0
+
+        from newscore.llm import make_client
+        ask = make_llm_ask(make_client(), llm_rules)
+        saver = Saver(connect, conn, lambda c, *a: store.save_summary(c, schema, *a))
+        run_id = None
+        if not dry_run:
+            run_id = batchlog.start_batch_run(conn, schema, "summarize")
+            conn.commit()
+        label = {False: "제목만", True: "제목+설명"}
+        totals = {m: Counter() for m in modes}
+        saved, not_saved = 0, []
+        first_error = None
+        started = time.monotonic()
+        try:
+            for i, s in enumerate(stories, 1):
+                print(f"\n■ 사건 {s.story_id} · 기사 {s.article_count}건 · 구단 {s.teams or '-'}")
+                print(f"  대표: {s.headline}")
+                for a in s.articles[1:4]:
+                    print(f"      · {a.title}")
+                if len(s.articles) > 4:
+                    print(f"      · … 외 {len(s.articles) - 4}건")
+                for use_desc in modes:
+                    r = summarize_story(s, ask, rules, use_desc)
+                    c = totals[use_desc]
+                    c["calls"] += r.attempts
+                    c["tokens_in"] += r.tokens_in
+                    c["tokens_out"] += r.tokens_out
+                    tag = f"  [{label[use_desc]}]"
+                    if r.error:
+                        c["error"] += 1
+                        first_error = first_error or f"story {s.story_id}: {r.error}"
+                        print(f"{tag} ✗ 호출 오류: {r.error}")
+                        continue        # 저장하지 않는다 → 다음 실행에서 다시 시도
+                    if r.skipped:
+                        c["skipped"] += 1
+                        print(f"{tag} — 요약 안 함: {r.skipped}")
+                    elif r.summary is None:
+                        c["rejected"] += 1
+                        print(f"{tag} ✗ 검사 통과 못 함 ({r.problem}): {r.rejected}")
+                    else:
+                        c["ok"] += 1
+                        if r.first_problem:
+                            c["retried"] += 1
+                        print(f"{tag} {r.summary}  ({len(r.summary)}자"
+                              + (f", 다시 요청: {r.first_problem}" if r.first_problem else "") + ")")
+                    if r.reason:
+                        print(f"      이유: {r.reason}")
+                    if not dry_run:     # 실제 실행은 제목만 한 가지 (main에서 막는다)
+                        if saver.save(s.story_id, r.summary, s.article_count):
+                            saved += 1
+                        else:
+                            not_saved.append(s.story_id)
+                            print("      저장 안 함: 그 사이 사건 상태가 바뀜 (합쳐졌거나 숨김)")
+                if i % 10 == 0:
+                    print(f"  … {i}/{len(stories)}개 사건, {time.monotonic() - started:.0f}초", flush=True)
+        except Exception as e:
+            if run_id is not None:
+                _finish_failed(saver, schema, run_id, saved, e,
+                               sum(t["tokens_in"] for t in totals.values()),
+                               sum(t["tokens_out"] for t in totals.values()))
+            raise
+        errors = sum(totals[m]["error"] for m in modes)
+        failure = f"호출 오류 {errors}건 (첫 오류 {first_error})"[:1000] if errors else None
+        if run_id is not None:
+            batchlog.finish_batch_run(saver.conn, schema, run_id, "failed" if failure else "success",
+                                      item_count=saved, error_msg=failure,
+                                      tokens_in=totals[False]["tokens_in"], tokens_out=totals[False]["tokens_out"])
+            saver.conn.commit()
+        if saver.conn is not conn:
+            saver.conn.close()
+
+    print(f"\n{'[dry-run] ' if dry_run else ''}사건 {len(stories)}개, {time.monotonic() - started:.0f}초")
     for use_desc in modes:
         c = totals[use_desc]
-        print(f"  [{label[use_desc]}] 통과 {c['ok']}개(다시 요청 후 통과 {c['retried']}), 검사 실패 {c['rejected']}, 사진 사건 건너뜀 {c['skipped']}, "
-              f"호출 오류 {c['error']} / Claude {c['calls']}회, 토큰 입력 {c['tokens_in']} / 출력 {c['tokens_out']}")
-    print("\nDB 변경 없음 (dry-run, 요약 저장은 11회차).")
-    return 1 if any(totals[m]["error"] for m in modes) else 0
+        print(f"  [{label[use_desc]}] 통과 {c['ok']}개(다시 요청 후 통과 {c['retried']}), 검사 실패 {c['rejected']}, "
+              f"사진 사건 건너뜀 {c['skipped']}, 호출 오류 {c['error']} / Claude {c['calls']}회, "
+              f"토큰 입력 {c['tokens_in']} / 출력 {c['tokens_out']}")
+    if dry_run:
+        print("\nDB 변경 없음 (dry-run).")
+    else:
+        print(f"  DB 저장: 사건 {saved}개 (요약을 비운 사건 포함), 상태가 바뀌어 건너뜀 {len(not_saved)}개, "
+              f"재연결 {saver.reconnects}회, batch_run {run_id}")
+    if failure:
+        print(f"\n호출 오류가 있어 실패로 끝냅니다 (그 사건은 다음 실행에서 다시 시도): {failure}")
+        return 1
+    return 0
 
 
 def cluster_report(min_count: int, limit: int, story_ids: list[int] | None) -> int:
@@ -732,17 +788,19 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--min", type=int, default=5, help="기사 수가 이 이상인 사건만 (기본 5)")
     p.add_argument("--limit", type=int, default=10, help="보여 줄 사건 수, 기사 많은 순 (기본 10)")
     p.add_argument("--story", type=int, nargs="+", help="이 사건 번호만 (--min·--limit 무시)")
-    p = sub.add_parser("summarize", help="사건 한 줄 요약 시험 (10회차, --dry-run 전용, Claude 호출)")
-    p.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 결과만 출력 (10회차는 필수)")
-    p.add_argument("--limit", type=int, default=20, help="시험할 사건 수 (기본 20, --story가 있으면 무시)")
-    p.add_argument("--story", type=int, nargs="+", help="이 사건 번호만")
+    p = sub.add_parser("summarize", help="사건 한 줄 요약 (아직 안 한 사건·기사가 크게 는 사건, --dry-run은 DB 읽기만, Claude 호출)")
+    p.add_argument("--dry-run", action="store_true", help="DB에 쓰지 않고 결과만 출력 (Claude는 호출한다)")
+    p.add_argument("--limit", type=int, help="이번에 요약할 사건 수, 최근 사건부터 (기본: 실제 실행은 전부, dry-run은 20)")
+    p.add_argument("--story", type=int, nargs="+", help="이 사건 번호만 (기준과 상관없이 다시 요약, --limit 무시)")
     p.add_argument("--input", choices=("title", "desc", "both"), default="title",
-                   help="Claude에 넘길 입력: title=제목만, desc=제목+RSS 설명, both=둘 다 비교 (기본 title)")
+                   help="Claude에 넘길 입력: title=제목만, desc=제목+RSS 설명, both=둘 다 비교 (기본 title, desc·both는 --dry-run 전용)")
     args = parser.parse_args(argv)
     if args.command == "summarize":
-        if not args.dry_run:
-            parser.error("summarize는 아직 --dry-run만 됩니다 (요약 저장은 11회차)")
-        return summarize_command(args.limit, args.story, args.input)
+        if args.input != "title" and not args.dry_run:
+            # 저장하는 요약의 입력은 제목만 (12/6 결정: 저작권 상담 전까지, PRD 9장 rss_desc 항목은 미결정)
+            parser.error("--input desc·both는 --dry-run과 함께만 쓸 수 있습니다 (저장하는 요약은 제목만)")
+        limit = args.limit if args.limit is not None or not args.dry_run else 20
+        return summarize_command(args.dry_run, limit, args.story, args.input)
     if args.command == "cluster-report":
         return cluster_report(args.min, args.limit, args.story)
     if args.command == "cluster":

@@ -1,0 +1,31 @@
+-- 마이그레이션 yagu 011: 요약할 때의 기사 수 (2026-12-06, story 스키마 변경)
+--
+-- 2단계 11회차 "요약 저장". 사건 한 줄 요약(story.summary_line)을 만들 때 그 사건의 기사 수를 함께 남긴다.
+-- 다시 요약할지 판단하는 데 쓴다 (docs/yagu/TECH_SPEC.md 3장 원칙 3, 12/6 사용자 결정):
+--   summary_article_count IS NULL                          → 아직 요약 안 함 → 요약
+--   article_count >= summary_article_count × 3 이고 5건 이상 늘었음 → 다시 요약
+--   (기준값은 apps/yagu/batch/config/summary_rules.yaml의 resummary_ratio·resummary_min_added)
+-- 요약을 비운 사건(사진 기사만 모인 사건, 다시 요청해도 검사에 걸린 사건)도 이 값과 summarized_at을 기록해
+-- 15분마다 다시 호출하지 않는다. 기사 수가 위 기준만큼 늘면 그때 다시 시도한다.
+--
+-- 컬럼: int, NULL 허용 (기존 사건은 모두 NULL = 아직 요약 안 함). 기본값·CHECK 없음.
+-- 적용 전 상태 (12/6): summary_line·summarized_at은 001부터 있었고 모든 사건에서 NULL (10회차는 dry-run만 했다).
+--
+-- 실행 전 시험 (SQL Editor에서 이 블록만 선택해 실행 → 오류 없이 끝나고 되돌려지는지 확인)
+--   begin;
+--   ALTER TABLE story ADD COLUMN summary_article_count int;
+--   select column_name, data_type, is_nullable from information_schema.columns
+--    where table_schema = 'public' and table_name = 'story' and column_name = 'summary_article_count';
+--   rollback;
+--
+-- 적용 후 확인
+--   select column_name, data_type, is_nullable from information_schema.columns
+--    where table_schema = 'public' and table_name = 'story' and column_name = 'summary_article_count';
+--     -- 1행 (integer, YES)
+--   select count(*) filter (where summary_article_count is null) as 요약안함, count(*) as 전체
+--     from story where status in ('draft', 'published');   -- 처음에는 두 값이 같다
+--
+-- 되돌리기 (요약 저장을 시작하기 전에만): 사용자가 직접 판단해서 실행
+--   ALTER TABLE story DROP COLUMN summary_article_count;
+
+ALTER TABLE story ADD COLUMN summary_article_count int;   -- 요약(또는 요약 시도)할 때의 article_count

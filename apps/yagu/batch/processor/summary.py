@@ -7,6 +7,7 @@
   - 팬 친화적이되 10개 구단 중립, 이적설·루머는 확정이 아님을 표시
 규칙 값은 config/summary_rules.yaml. 모델 설정은 cluster_rules.yaml의 llm_* 를 같이 쓴다.
 검사에 걸리면 이유를 알려 주고 한 번 다시 요청한다. 그래도 걸리면 요약을 비운다 (검수 대상).
+저장(11회차): 요약을 비운 사건도 summarized_at·summary_article_count를 기록하고, needs_summary 기준을 넘을 때만 다시 시도한다.
 """
 
 from __future__ import annotations
@@ -35,17 +36,24 @@ class SummaryRules:
     max_titles: int
     copy_chars: int
     desc_chars: int
+    resummary_ratio: int
+    resummary_min_added: int
     photo_prefixes: tuple[str, ...] = ()
+    banned_endings: tuple[str, ...] = ()
 
 
 def compile_summary_rules(raw: dict[str, Any]) -> SummaryRules:
-    names = ("target_chars", "max_chars", "max_titles", "copy_chars", "desc_chars")
-    missing = [n for n in names + ("photo_prefixes",) if n not in (raw or {})]
+    names = ("target_chars", "max_chars", "max_titles", "copy_chars", "desc_chars",
+             "resummary_ratio", "resummary_min_added")
+    missing = [n for n in names + ("photo_prefixes", "banned_endings") if n not in (raw or {})]
     if missing:
         raise ValueError(f"summary_rules.yaml에 값이 없습니다: {', '.join(missing)}")
     prefixes = raw["photo_prefixes"]
     if not isinstance(prefixes, list) or not all(isinstance(p, str) and p.strip() for p in prefixes):
         raise ValueError(f"summary_rules.yaml의 photo_prefixes는 빈 값이 아닌 문자열 목록이어야 합니다: {prefixes!r}")
+    endings = raw["banned_endings"]
+    if not isinstance(endings, list) or not all(isinstance(e, str) and e.strip() for e in endings):
+        raise ValueError(f"summary_rules.yaml의 banned_endings는 빈 값이 아닌 문자열 목록이어야 합니다: {endings!r}")
     values = {n: raw[n] for n in names}
     for n, v in values.items():
         if not isinstance(v, int) or isinstance(v, bool) or v <= 0:
@@ -56,13 +64,26 @@ def compile_summary_rules(raw: dict[str, Any]) -> SummaryRules:
         raise ValueError("max_chars는 200 이하여야 합니다 (story.summary_line varchar(200))")
     if values["max_titles"] < 2:
         raise ValueError("max_titles는 2 이상이어야 합니다 (첫 기사 + 최근 기사)")
-    return SummaryRules(**values, photo_prefixes=tuple(prefixes))
+    if values["resummary_ratio"] < 2:
+        raise ValueError("resummary_ratio는 2 이상이어야 합니다 (1이면 기사가 늘 때마다 다시 요약한다)")
+    return SummaryRules(**values, photo_prefixes=tuple(prefixes), banned_endings=tuple(e.strip() for e in endings))
 
 
 @lru_cache(maxsize=4)
 def load_summary_rules(path: Path = DEFAULT_SUMMARY_RULES_PATH) -> SummaryRules:
     with open(path, encoding="utf-8") as f:
         return compile_summary_rules(yaml.safe_load(f))
+
+
+def needs_summary(article_count: int, summary_article_count: int | None, rules: SummaryRules) -> bool:
+    """요약(또는 다시 요약)할 사건인가 (11회차, 12/6 결정).
+    아직 요약 안 함(None) → True. 요약했으면 기사 수가 ratio배 이상이고 min_added건 이상 늘었을 때만 True (예: 1→6, 3→10)."""
+    if article_count <= 0:
+        return False
+    if summary_article_count is None:
+        return True
+    return (article_count >= summary_article_count * rules.resummary_ratio
+            and article_count - summary_article_count >= rules.resummary_min_added)
 
 
 # --- 입력 ---
@@ -97,12 +118,13 @@ SUMMARY_SYSTEM = """너는 KBO 야구 뉴스 큐레이션 서비스 '야구한�
 
 규칙:
 1. 주어진 제목·설명에 있는 사실만 쓴다. 배경지식·추측·없는 숫자를 보태지 않는다.
+   사람의 직함·전직/현직·나이·국적 같은 수식어도 제목에 없으면 덧붙이지 않는다 (예: 제목이 '트럼프'면 '트럼프 전 대통령'으로 쓰지 않는다).
    점수·숫자·기록은 제목의 뜻을 바꾸지 않는다 (예: '4대0 만드는 홈런'은 홈런으로 4대0이 됐다는 뜻이지, 4대0 상황에서 친 홈런이 아니다).
 2. 기사 문장을 그대로 옮기지 않는다. 제목의 표현을 이어 붙이지 말고 무슨 일인지를 자기 말로 다시 쓴다.
 3. 정확히 한 문장, 공백 포함 {target}자 안팎(최대 {max}자)으로 핵심만 쓴다. 마침표는 문장 끝에 한 번만 쓴다.
    원문을 읽지 않아도 될 만큼 자세히 쓰지 않는다.
 4. 기사가 아니라 사건을 설명한다. 사람·구단을 주어로 쓰고, '~기사로', '~소식이다', '~장면이 전해졌다', '~사진이다'처럼
-   기사·사진을 주어로 쓰지 않는다.
+   기사·사진을 주어로 쓰지 않는다. '~기사다', '~보도다', '~소식이다', '~내용이다'로 끝내지 않는다.
 5. 기사들에 공통된 핵심 사건 하나만 쓴다. 배경으로 함께 언급된 다른 사건(다른 선수의 계약 등)은 넣지 않는다.
 6. 팬이 읽기 편한 평서문으로 쓰되 10개 구단에 중립을 지킨다. 특정 팀 편향·비하, '충격', '경악' 같은 자극적 표현을 쓰지 않는다.
 7. 확정되지 않은 이적설·루머·전망에만 "~설", "보도에 따르면", "~전망"을 써서 확정이 아님을 드러낸다.
@@ -183,6 +205,10 @@ def check_summary(summary: str, sources: list[str], rules: SummaryRules) -> str 
         return f"{len(s)}자로 최대 {rules.max_chars}자를 넘는다"
     if len(_SENTENCE_END.findall(s)) > 1:
         return "한 문장이 아니다 (문장 끝맺음이 두 번 이상이다)"
+    tail = s.rstrip(" .!?…")
+    for ending in rules.banned_endings:
+        if tail.endswith(ending):
+            return f"'{ending}'로 끝나 기사·보도를 주어로 썼다 (사람·구단을 주어로 사건 자체를 설명해야 한다)"
     for src in sources:
         run = longest_common_run(s, src)
         if run >= rules.copy_chars:
