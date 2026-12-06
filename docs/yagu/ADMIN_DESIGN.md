@@ -87,6 +87,22 @@
   - 모든 조작 후 `reviewed_at = now()`, 공개 경로 재검증 (Next.js `revalidatePath` — 지금은 요청마다 DB를 읽어 즉시 반영).
 - 공개 화면 반영: 지금 공개 화면은 캐시 없이 요청마다 읽으므로 '게시 후 5분 안 반영'은 바로 충족된다. 캐시를 붙이면 게시 때 재검증한다.
 
+## 5-1. 관리자 1회차 구현 (2026-12-06)
+
+- `db/yagu/migrations/013_admin_foundation.sql`: story 컬럼 3개, audit_log(RLS 켜고 anon·authenticated 권한 회수), yagu_admin 역할·정책 13개
+- 라이브러리: `@supabase/supabase-js` 2.120.0, `@supabase/ssr` 0.12.7 (버전 고정, 로그인 세션 쿠키)
+- `web/proxy.ts`: `/admin/*` 세션 갱신만. 관리자 판단은 화면 서버 코드의 `requireAdmin()` (`lib/admin/auth.ts`, 요청마다 `getUser()` + ADMIN_EMAILS)
+- `/admin/login`: 매직 링크 발송 (`shouldCreateUser: false`, 허용 목록에 없는 이메일은 보내지 않지만 같은 안내 문구)
+- `/admin/auth/callback`: 링크 코드 → 세션. 실패하면 `/admin/login?error=link`
+- `/admin`: 로그인 이메일, yagu_admin으로 센 사건 상태별 개수, 로그아웃. noindex
+- `web/next.config.ts`: 최상위 .env를 빌드 때도 읽는다 (NEXT_PUBLIC_ 값)
+
+Supabase 대시보드 설정 (사용자, 한 번):
+1. Authentication → Sign In / Providers: **Allow new users to sign up 끄기**, Email 켜짐 확인
+2. Authentication → Users → Add user → 관리자 이메일 1개 (Send invitation 또는 Create user)
+3. Authentication → URL Configuration: Site URL `http://localhost:3000`, Redirect URLs에 `http://localhost:3000/admin/auth/callback`
+4. `.env`: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`(Project Settings → API), `ADMIN_EMAILS`, `YAGU_ADMIN_DATABASE_URL`
+
 ## 6. 구현 회차 (예상, 하루 2시간 기준)
 
 1. 013 마이그레이션(컬럼·audit_log·yagu_admin) + Supabase Auth 설정 + 로그인·`/admin` 접근 막기

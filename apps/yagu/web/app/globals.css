@@ -290,3 +290,54 @@ a {
   text-align: center;
   color: var(--muted);
 }
+
+/* 관리자 화면 (관리자 1회차) */
+.admin {
+  margin-top: 8px;
+}
+
+.admin-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+  max-width: 420px;
+}
+
+.admin-form label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.admin-form input {
+  font: inherit;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.admin-btn {
+  font: inherit;
+  font-weight: 600;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: none;
+  background: var(--chip-on-bg);
+  color: var(--chip-on-text);
+  cursor: pointer;
+}
+
+.admin-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.admin-notice {
+  font-size: 13px;
+  color: var(--muted);
+  background: var(--chip-bg);
+  border-radius: 10px;
+  padding: 10px 12px;
+}

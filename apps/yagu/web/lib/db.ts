@@ -7,8 +7,9 @@ import "server-only";
 import path from "node:path";
 import postgres from "postgres";
 
-function loadRootEnv() {
-  if (process.env.YAGU_WEB_DATABASE_URL) return;
+/** 최상위 .env를 읽는다 (next.config.ts에서도 읽지만, 혹시 빠졌을 때를 위한 대비). 이미 있는 값은 덮어쓰지 않는다 */
+export function loadRootEnv(requiredKey = "YAGU_WEB_DATABASE_URL") {
+  if (process.env[requiredKey]) return;
   // npm run dev/build는 apps/yagu/web에서 실행된다 → 최상위 .env는 세 단계 위
   const envPath = path.resolve(process.cwd(), "../../../.env");
   try {

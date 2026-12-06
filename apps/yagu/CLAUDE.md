@@ -91,7 +91,15 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
   - 오류 화면 시험: 존재하지 않는 DB 주소로 `next start`(3200) → headless Chrome에서 "소식을 불러오지 못했습니다" 확인, 화면에 접속 정보 없음.
 - **관리자 화면 설계 결정 (12/6, `docs/yagu/ADMIN_DESIGN.md`, D1~D5 추천안)**: 매직 링크 + ADMIN_EMAILS, `yagu_admin` 역할(013 예정, DELETE 없음),
   전건 검수 후 게시(014에서 공개 화면 published만), audit_log 1차부터, 배치 충돌 방지(`reviewed_at` 사건은 자동 합치기 제외, `summary_by='admin'`은 재요약 제외).
-  구현 약 3회차, **klb 판정(12/12) 뒤 일정 결정**.
+  구현 약 3회차. 12/6 사용자 요청으로 1회차를 앞당겨 진행.
+- 관리자 1회차 (12/6 승인): 013(story.published_at·reviewed_at·summary_by, audit_log, yagu_admin), `@supabase/supabase-js`·`@supabase/ssr`,
+  `web/proxy.ts`(세션 갱신만), `lib/admin/`(supabase·auth·db), `/admin/login`·`/admin/auth/callback`·`/admin`. 관리자 판단은 `requireAdmin()`(요청마다).
+  환경 변수 `YAGU_ADMIN_DATABASE_URL`·`NEXT_PUBLIC_SUPABASE_URL`·`NEXT_PUBLIC_SUPABASE_ANON_KEY`·`ADMIN_EMAILS`. 대시보드 설정은 ADMIN_DESIGN.md 5-1.
+  확인(12/6): build·lint, 비로그인 `/admin` → `/admin/login` 이동(데이터 안 보냄), 코드 없는 callback → `?error=link`.
+  013 적용(12/6, SQL Editor 1·2차는 실제로 실행되지 않음 → 배치 계정 rollback 시험으로 파일 정상 확인 후 3차 적용).
+  yagu_admin 접속 시험: 읽기 정상, 삭제·rss_desc 읽기·제목 수정·batch_run 쓰기·audit_log 삭제는 권한 없음, 허용 쓰기(되돌림) 정상.
+  매직 링크 로그인 확인(사용자, 12/6). 주의: `.env`를 고치면 dev 서버를 다시 켠다 (설정 없으면 로그인 화면에 안내).
+  `NEXT_PUBLIC_SUPABASE_URL`은 `https://<ref>.supabase.co`까지만 (`/rest/v1` 붙이면 안 됨).
 - **제외**: 배포·광고·GA (공개 전 5단계).
 - 개발 일정(TECH_SPEC 로드맵 기간)은 유지한다. 저작권 확인은 병행하며 베타 공개 전 조건으로만 둔다.
 
@@ -109,7 +117,7 @@ KBO 뉴스를 RSS로 모아 사건 카드로 묶고 한 줄 요약을 붙이는 
 - 스키마: `public` (설정 `YAGU_DB_SCHEMA`, 기본 public, 2026-12-04 확인).
 - 마이그레이션: `db/yagu/migrations/` 001~007 적용됨. 008(KBO 10개 구단, 데이터만) 적용됨 (12/5).
   009(해외야구 가짜 구단 행 team_id 99, 데이터만) 적용됨 (12/5). 010(story 'merged' + merged_into) 적용됨 (12/5).
-  011(story.summary_article_count) 적용됨 (12/6). 012(웹 읽기 전용 역할 yagu_web + RLS 읽기 정책) 적용됨 (12/6). 새 번호는 013부터.
+  011(story.summary_article_count) 적용됨 (12/6). 012(웹 읽기 전용 역할 yagu_web + RLS 읽기 정책) 적용됨 (12/6). 013(관리자 기반: story 컬럼 3개·audit_log·yagu_admin) 적용됨 (12/6). 새 번호는 014부터.
   - 구단 목록을 읽는 화면·쿼리는 team_id 99(OVERSEAS)를 뺀다.
   - 사건을 읽는 화면·쿼리는 status 'merged'(합쳐진 사건, 010)를 뺀다.
   - 006은 확장 pg_cron·pg_net과 예약 작업 `yagu-collect-dispatch` (public 테이블 변경 없음).
